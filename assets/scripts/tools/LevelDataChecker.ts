@@ -1,5 +1,5 @@
 import { _decorator, Component, instantiate, Node, Prefab } from 'cc';
-import { DEFAULT_RULES } from './data/GameTypes';
+import { DEFAULT_RULES } from '../data/GameTypes';
 
 const { ccclass, property } = _decorator;
 
@@ -120,17 +120,30 @@ export class LevelDataChecker extends Component {
 
         const walk = (node: Node) => {
             const name = node.name.toLowerCase();
-            if (name.startsWith('unit')) {
+            const parent = node.parent;
+            const parentName = parent ? parent.name.toLowerCase() : '';
+
+            // Unit：直接挂在关卡节点下
+            if (name.startsWith('unit') && parent === root) {
                 info.units.push(node);
-            } else if (name.startsWith('layer')) {
+            } else if (
+                name.startsWith('layer') &&
+                (parent === root || parentName.startsWith('unit'))
+            ) {
+                // Layer：挂在 Unit 下，或运行时拍平后直接挂在关卡节点下
                 info.layers.push(node);
             }
-            if (name.startsWith('element')) {
+
+            // Element：只认父节点是 Layer 的，排除 element_xxx_ring 这类图片
+            if (name.startsWith('element') && parentName.startsWith('layer')) {
                 info.elements.push(node);
             }
-            if (name === targetHoleName) {
+
+            // Hole：只认父节点是 Element 的，排除 hole 根节点里的 hole 图片
+            if (name === targetHoleName && parentName.startsWith('element')) {
                 info.holes.push(node);
             }
+
             node.children.forEach(walk);
         };
 
@@ -153,7 +166,7 @@ export class LevelDataChecker extends Component {
         }
 
         for (const element of info.elements) {
-            if (this.countByName(element, this.holeNodeName) === 0) {
+            if (this.countDirectHoles(element) === 0) {
                 this.warnings.push(`板材 ${element.name} 没有孔位`);
             }
         }
@@ -208,7 +221,7 @@ export class LevelDataChecker extends Component {
 
         let unlocked = 0;
         for (const slot of slots) {
-            const holeNum = this.countByName(slot, this.holeNodeName);
+            const holeNum = this.countDirectHoles(slot);
             if (holeNum !== DEFAULT_RULES.catCapacity) {
                 this.errors.push(
                     `猫盒 ${slot.name} 有 ${holeNum} 个孔，应为 ${DEFAULT_RULES.catCapacity}`,
@@ -262,17 +275,10 @@ export class LevelDataChecker extends Component {
         return level;
     }
 
-    private countByName(root: Node, name: string): number {
-        const target = name.toLowerCase();
-        let count = 0;
-        const walk = (node: Node) => {
-            if (node.name.toLowerCase() === target) {
-                count++;
-            }
-            node.children.forEach(walk);
-        };
-        root.children.forEach(walk);
-        return count;
+    /** 统计直接子节点中的孔位，避免把 hole 根节点里的 hole 图片重复算进去 */
+    private countDirectHoles(root: Node): number {
+        const target = this.holeNodeName.toLowerCase();
+        return root.children.filter((child) => child.name.toLowerCase() === target).length;
     }
 
     private countDescendantsByPrefix(root: Node, prefix: string): number {
@@ -307,8 +313,11 @@ export class LevelDataChecker extends Component {
     private printReport(report: CheckReport | null) {
         console.log('========== 关卡数据检查 ==========');
         if (report) {
-            const bufferCount = this.emptyRoot ? this.emptyRoot.children.length : 0;
-            const catCount = this.slotRoot ? this.slotRoot.children.length : 0;
+            const cats = this.slotRoot ? this.slotRoot.children : [];
+            const buffers = this.emptyRoot ? this.emptyRoot.children : [];
+            const lockedCats = cats.filter((slot) => this.isLocked(slot)).length;
+            const lockedBuffers = buffers.filter((buffer) => this.isLocked(buffer)).length;
+
             console.log(`关卡: ${this.levelNumber}，来源: ${report.source.name}`);
             console.log(
                 `层: ${report.info.layers.length}，板材: ${report.info.elements.length}，孔: ${report.holeCount}`,
@@ -316,8 +325,12 @@ export class LevelDataChecker extends Component {
             console.log(`钉子: ${report.holeCount}（1 孔 1 钉）`);
             console.log(`需装满猫: ${report.needCatCount} 次（${report.holeCount} / 3）`);
             console.log(`颜色: 规则需要 ${report.colorCount} 种`);
-            console.log(`猫盒: ${catCount} 个，每盒 ${DEFAULT_RULES.catCapacity} 孔`);
-            console.log(`缓冲位: ${bufferCount} 个`);
+            console.log(
+                `猫盒: ${cats.length} 个（可用 ${cats.length - lockedCats}，锁定 ${lockedCats}），每盒 ${DEFAULT_RULES.catCapacity} 孔`,
+            );
+            console.log(
+                `缓冲位: ${buffers.length} 个（可用 ${buffers.length - lockedBuffers}，锁定 ${lockedBuffers}）`,
+            );
         }
 
         this.warnings.forEach((message) => console.warn(`[检查警告] ${message}`));

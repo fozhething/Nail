@@ -9,8 +9,9 @@ import {
     PinState,
     RulesConfig,
     SlotState,
-} from './data/GameTypes';
-import { LevelState } from './data/LevelState';
+} from '../data/GameTypes';
+import { LevelState } from '../data/LevelState';
+import { CatColorSelector } from './CatColorSelector';
 
 /**
  * 关卡规则执行者（裁判）。
@@ -133,6 +134,26 @@ export class LevelController {
         return this.state.buffers.find((buffer) => !buffer.locked && buffer.pinId === null);
     }
 
+    /** 当前锁定的猫盒 */
+    public getLockedCats(): CatSlotRuntime[] {
+        return this.state.cats.filter((cat) => cat.locked);
+    }
+
+    /** 当前可用的猫盒数量 */
+    public getUnlockedCatCount(): number {
+        return this.state.cats.filter((cat) => !cat.locked).length;
+    }
+
+    /** 当前锁定的缓冲位 */
+    public getLockedBuffers(): BufferSlotRuntime[] {
+        return this.state.buffers.filter((buffer) => buffer.locked);
+    }
+
+    /** 当前可用的缓冲位数量 */
+    public getUnlockedBufferCount(): number {
+        return this.state.buffers.filter((buffer) => !buffer.locked).length;
+    }
+
     // #endregion
 
     // #region 判断
@@ -207,18 +228,23 @@ export class LevelController {
 
     // #endregion
 
-    // #region 待实现
+    // #region 换色
 
     /**
-     * TODO（关卡规则）：猫盒完成后换新颜色并重新入场。
-     * 需要 LevelRules 提供：
-     * - 猫盒颜色队列；
-     * - 按关卡选择取色策略（原项目 r_0 ~ r_4）；
-     * - 换色后把 cat.state 置回 Idle、progress.state 置回 Playing；
-     * - 发出 GameEvents.CatRefilled。
+     * 猫盒完成后换新颜色并重新入场。
+     * 颜色由 CatColorSelector 从场上剩余钉子和猫盒颜色队列中挑选。
      */
-    private refillCat(_cat: CatSlotRuntime): void {
-        // 等 LevelRules 完成后接这里
+    private refillCat(cat: CatSlotRuntime): void {
+        const colorId = CatColorSelector.pickNext(this.state, this.state.catColorQueue);
+        if (colorId === null) {
+            // 没有可用颜色，保持在 Resolving，避免给出无效猫盒
+            return;
+        }
+
+        cat.colorId = colorId;
+        cat.state = SlotState.Idle;
+        this.state.progress.state = GameState.Playing;
+        this.emit(GameEvents.CatRefilled, cat);
     }
 
     // #endregion

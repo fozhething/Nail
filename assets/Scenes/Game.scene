@@ -117,6 +117,9 @@
       },
       {
         "__id__": 271
+      },
+      {
+        "__id__": 282
       }
     ],
     "_prefab": null,
@@ -7691,5 +7694,27 @@
   {
     "__type__": "cc.PostSettingsInfo",
     "_toneMappingType": 0
+  },
+  {
+    "__type__": "a7d3fbCW45PGpxtLkt6H4ww",
+    "_name": "",
+    "_objFlags": 0,
+    "__editorExtras__": {},
+    "node": {
+      "__id__": 2
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "layerRoot": {
+      "__id__": 66
+    },
+    "slotRoot": {
+      "__id__": 189
+    },
+    "emptyRoot": {
+      "__id__": 109
+    },
+    "levelNumber": 1,
+    "_id": ""
   }
 ]

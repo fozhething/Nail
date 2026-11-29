@@ -1,0 +1,67 @@
+import { Asset, assetManager, AssetManager, Prefab } from 'cc';
+
+const BUNDLE_NAME = 'bundle';
+const LEVEL_PREFAB_DIR = 'Preload/Prefabs';
+
+/**
+ * 资源加载器：集中管理 bundle 名称、资源路径和加载流程。
+ *
+ * 只负责把资源加载到内存，不负责节点挂载/实例化位置，那属于 View 的职责。
+ * 也不持有业务数据，避免和 ctrl / data 层耦合。
+ */
+export class AssetLoader {
+    /** 缓存进行中的 bundle 加载，避免并发重复加载同一个 bundle */
+    private static bundlePromise: Promise<AssetManager.Bundle | null> | null = null;
+
+    /** 加载关卡预制体 lvl_N */
+    public static async loadLevelPrefab(levelNumber: number): Promise<Prefab | null> {
+        const bundle = await this.getBundle();
+        if (!bundle) {
+            return null;
+        }
+
+        const path = `${LEVEL_PREFAB_DIR}/lvl_${levelNumber}`;
+        return this.loadAsset<Prefab>(bundle, path, Prefab);
+    }
+
+    /** 优先取已加载的 bundle，没有就加载 */
+    private static getBundle(): Promise<AssetManager.Bundle | null> {
+        const loaded = assetManager.getBundle(BUNDLE_NAME);
+        if (loaded) {
+            return Promise.resolve(loaded);
+        }
+        if (this.bundlePromise) {
+            return this.bundlePromise;
+        }
+
+        this.bundlePromise = new Promise<AssetManager.Bundle | null>((resolve) => {
+            assetManager.loadBundle(BUNDLE_NAME, (error, bundle) => {
+                if (error || !bundle) {
+                    console.error(`[AssetLoader] bundle 加载失败：${BUNDLE_NAME}`, error);
+                    this.bundlePromise = null;
+                    resolve(null);
+                    return;
+                }
+                resolve(bundle);
+            });
+        });
+        return this.bundlePromise;
+    }
+
+    private static loadAsset<T extends Asset>(
+        bundle: AssetManager.Bundle,
+        path: string,
+        type: new () => T,
+    ): Promise<T | null> {
+        return new Promise<T | null>((resolve) => {
+            bundle.load(path, type, (error, asset) => {
+                if (error || !asset) {
+                    console.error(`[AssetLoader] 资源加载失败：${path}`, error);
+                    resolve(null);
+                    return;
+                }
+                resolve(asset as T);
+            });
+        });
+    }
+}

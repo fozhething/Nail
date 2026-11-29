@@ -86,7 +86,7 @@ export interface PinRuntime {
 export interface CatSlotRuntime {
     /** 猫盒编号，同类型内唯一（1、2、3、4） */
     id: number;
-    /** 当前要求的颜色编号；与钉子 colorId 相同才允许装入 */
+    /** 当前要求的颜色编号；与钉子 colorId 相同才允许装入；0 表示未分配（如锁定猫盒） */
     colorId: number;
     /** 是否上锁；true 时不能装钉，开盒道具可以解锁 */
     locked: boolean;
