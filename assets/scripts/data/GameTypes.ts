@@ -134,6 +134,8 @@ export const GameEvents = {
     CatFilled: 'game:cat-filled',
     /** 猫盒换上新颜色重新入场；界面刷新颜色和位置 */
     CatRefilled: 'game:cat-refilled',
+    /** 缓冲位里的同色钉子被吸回猫盒；界面据此播放回填动画 */
+    PinsBackfilled: 'game:pins-backfilled',
     /** 过关进度变化；HUD 更新进度条 */
     ProgressChanged: 'game:progress-changed',
     /** 金币变化；HUD 更新金币数字 */

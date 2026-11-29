@@ -1,8 +1,11 @@
 import { _decorator, Component, instantiate, Node } from 'cc';
+import { GameEvents } from '../data/GameTypes';
 import { LevelBuilder } from '../ctrl/LevelBuilder';
-import { LevelColorInitializer } from '../ctrl/LevelColorInitializer';
 import { LevelController } from '../ctrl/LevelController';
 import { AssetLoader } from '../tools/AssetLoader';
+import { BoardView } from './BoardView';
+import { HudView } from './HudView';
+import { stripPhysics } from './NodeUtils';
 
 const { ccclass, property } = _decorator;
 
@@ -26,12 +29,16 @@ export class GameEntry extends Component {
     @property({ type: Number, tooltip: '关卡号，用于加载 lvl_N 和颜色规则' })
     levelNumber = 1;
 
+    private boardView: BoardView | null = null;
+    private hudView: HudView | null = null;
+
     start() {
         void this.startLevel(this.levelNumber);
     }
 
     private async startLevel(levelNumber: number): Promise<void> {
         try {
+            console.log(`[GameEntry] 开始加载第 ${levelNumber} 关`);
             const levelNode = await this.loadLevelNode(levelNumber);
             if (!levelNode) {
                 return;
@@ -43,9 +50,39 @@ export class GameEntry extends Component {
                 this.emptyRoot,
                 levelNumber,
             );
-            LevelColorInitializer.initialize(result.state, levelNumber);
+            const controller = new LevelController(result.state, (event, payload) => {
+                if (event === GameEvents.CatFilled) {
+                    const data = payload as { catId: number; pinIds: number[] };
+                    this.boardView?.onCatFilled(data.catId, data.pinIds);
+                } else if (event === GameEvents.CatRefilled) {
+                    const cat = payload as { id: number };
+                    this.boardView?.onCatRefilled(cat.id);
+                } else if (event === GameEvents.PinsBackfilled) {
+                    const data = payload as { catId: number; pinIds: number[] };
+                    this.boardView?.onPinsBackfilled(data.catId, data.pinIds);
+                } else if (event === GameEvents.LevelLose) {
+                    const reason = typeof payload === 'string' ? payload : '缓冲位已满';
+                    this.hudView?.showLose(reason);
+                } else if (event === GameEvents.LevelWin) {
+                    this.hudView?.showWin();
+                }
+            });
+            controller.initialize(levelNumber);
 
-            const controller = new LevelController(result.state);
+            this.hudView = new HudView();
+            this.hudView.setup(this.node);
+            this.hudView.hide();
+
+            const pinPrefab = await AssetLoader.loadPinPrefab();
+            this.boardView = new BoardView();
+            this.boardView.setup(
+                controller,
+                result.holeNodes,
+                result.catNodes,
+                result.bufferNodes,
+                pinPrefab,
+            );
+
             const unlockedCats = controller.getUnlockedCatCount();
             const unlockedBuffers = controller.getUnlockedBufferCount();
 
@@ -73,7 +110,9 @@ export class GameEntry extends Component {
 
         this.layerRoot.removeAllChildren();
         const levelNode = instantiate(prefab);
+        stripPhysics(levelNode);
         this.layerRoot.addChild(levelNode);
+        console.log(`[GameEntry] 关卡已加入场景，子节点=${levelNode.children.length}`);
         return levelNode;
     }
 }

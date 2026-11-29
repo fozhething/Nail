@@ -121,7 +121,8 @@ export class LevelControllerTest extends Component {
             check(state.progress.coinsEarned === 3, '装满一盒后金币应加 3');
             check(state.progress.state === GameState.Win, '全部装完应过关');
             check(state.cats[0].state === SlotState.Done, '猫盒应进入 Done 状态');
-            check(state.cats[0].pinIds.length === 0, '结算后猫盒应清空');
+            check(state.cats[0].pinIds.length === 0, '装满后钉子记录应立即清空');
+            controller.onCatAnimationFinished(state.cats[0].id);
             check(
                 events.filter((event) => event === GameEvents.PinPicked).length === 3,
                 '应发出 3 次 PinPicked',
@@ -177,7 +178,7 @@ export class LevelControllerTest extends Component {
             check(state.cats[1].pinIds.length === 0, '另一个猫盒不应被使用');
         }
 
-        // 用例 7：未过关时猫盒装满会进入 Resolving（换色 TODO 的已知行为）
+        // 用例 7：没有可用颜色且未过关时，应判负而不是卡在 Resolving
         {
             const state = createState(6);
             state.pins = [makePin(1, 2), makePin(2, 2), makePin(3, 2)];
@@ -189,13 +190,22 @@ export class LevelControllerTest extends Component {
             controller.pickPin(3);
 
             check(state.progress.placedPins === 3, '进度应为 3');
-            check(state.progress.state === GameState.Resolving, '未过关时应进入 Resolving 等待换色');
+            check(state.progress.state === GameState.Resolving, '装满后应等待动画播完');
+            controller.onCatAnimationFinished(state.cats[0].id);
+            check(state.progress.state === GameState.Lose, '没有颜色可用且未过关时应判负');
         }
 
         // 用例 8：有猫盒颜色队列时，换色后回到 Playing
         {
             const state = createState(6);
-            state.pins = [makePin(1, 2), makePin(2, 2), makePin(3, 2)];
+            state.pins = [
+                makePin(1, 2),
+                makePin(2, 2),
+                makePin(3, 2),
+                makePin(4, 7),
+                makePin(5, 7),
+                makePin(6, 7),
+            ];
             state.cats = [makeCat(1, 2)];
             state.catColorQueue = [7];
 
@@ -205,6 +215,9 @@ export class LevelControllerTest extends Component {
             controller.pickPin(1);
             controller.pickPin(2);
             controller.pickPin(3);
+
+            check(state.progress.state === GameState.Resolving, '装满后应等待动画播完');
+            controller.onCatAnimationFinished(state.cats[0].id);
 
             check(state.progress.state === GameState.Playing, '有颜色队列时应回到 Playing');
             check(state.cats[0].colorId === 7, '猫盒应换成队列中的颜色');
@@ -228,6 +241,70 @@ export class LevelControllerTest extends Component {
             check(controller.getUnlockedCatCount() === 1, '可用猫盒数量应为 1');
             check(controller.getLockedBuffers().length === 1, '锁定缓冲位数量应为 1');
             check(controller.getUnlockedBufferCount() === 2, '可用缓冲位数量应为 2');
+        }
+
+        // 用例 10：猫盒换色后，把缓冲位里同色的钉子回填进猫盒
+        {
+            const state = createState(5);
+            state.pins = [
+                makePin(1, 2),
+                makePin(2, 2),
+                makePin(3, 2),
+                makePin(4, 5),
+                makePin(5, 2),
+            ];
+            state.pins[0].state = PinState.InCat;
+            state.pins[1].state = PinState.InCat;
+            state.pins[2].state = PinState.InBuffer;
+            state.cats = [makeCat(1, 2, [1, 2]), makeCat(2, 5)];
+            state.cats[1].locked = true;
+            state.cats[1].state = SlotState.Locked;
+            state.buffers = [{ id: 1, locked: false, pinId: 3 }];
+            state.catColorQueue = [2];
+
+            const controller = new LevelController(state);
+            controller.pickPin(5);
+            controller.onCatAnimationFinished(state.cats[0].id);
+
+            check(
+                state.cats[0].pinIds.length === 1 && state.cats[0].pinIds[0] === 3,
+                '缓冲位里的同色钉子应回填到猫盒',
+            );
+            check(state.buffers[0].pinId === null, '回填后缓冲位应为空');
+            const bufferedPin: PinRuntime = state.pins[2];
+            check(bufferedPin.state === PinState.InCat, '回填钉子的状态应为 InCat');
+            check(state.progress.state === GameState.Playing, '回填后应保持 Playing');
+        }
+
+        // 用例 11：剩余钉子能被其它猫盒装下时，不应再消耗颜色队列
+        {
+            const state = createState(6);
+            state.pins = [
+                makePin(1, 2),
+                makePin(2, 2),
+                makePin(3, 2),
+                makePin(4, 2),
+                makePin(5, 2),
+                makePin(6, 2),
+            ];
+            state.pins[0].state = PinState.InCat;
+            state.pins[1].state = PinState.InCat;
+            state.cats = [makeCat(1, 2, [1, 2]), makeCat(2, 2)];
+            state.catColorQueue = [];
+
+            const controller = new LevelController(state);
+            controller.pickPin(3);
+            controller.onCatAnimationFinished(state.cats[0].id);
+
+            check(state.progress.state === GameState.Playing, '其它猫盒装得下时应保持 Playing');
+            check(state.cats[0].state === SlotState.Done, '已装满的猫盒应保持 Done');
+            check(state.progress.placedPins === 3, '进度应为 3');
+
+            controller.pickPin(4);
+            controller.pickPin(5);
+            controller.pickPin(6);
+
+            check(state.progress.state === GameState.Win, '最后一组装完应过关');
         }
 
         console.log(`[LevelControllerTest] 验收完成：${pass} 通过，${fail} 失败`);

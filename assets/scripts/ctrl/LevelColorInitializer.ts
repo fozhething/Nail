@@ -1,5 +1,4 @@
-import { ColorDef, DEFAULT_RULES, RulesConfig, SlotState } from '../data/GameTypes';
-import { LevelState } from '../data/LevelState';
+import { ColorDef, DEFAULT_RULES, RulesConfig } from '../data/GameTypes';
 
 /** 赛前配色结果：颜色池 + 钉子颜色队列 + 猫盒颜色队列 */
 export interface LevelColorPlan {
@@ -88,42 +87,9 @@ export class LevelColorInitializer {
         };
     }
 
-    /**
-     * 把颜色方案应用到账本。
-     * - 按顺序给钉子填颜色；
-     * - 给未锁定猫盒分配初始颜色；
-     * - 剩余颜色放进 catColorQueue，供猫盒换色时使用。
-     *
-     * 返回的 plan 中 catColors 是“已用掉初始猫盒颜色后的剩余队列”。
-     */
-    public static initialize(state: LevelState, level: number): LevelColorPlan {
-        const plan = this.createPlan(level, state.pins.length);
-
-        for (let i = 0; i < state.pins.length; i++) {
-            state.pins[i].colorId = plan.pinColors[i];
-        }
-
-        for (const cat of state.cats) {
-            if (cat.locked) {
-                cat.colorId = 0;
-                continue;
-            }
-
-            const colorId = plan.catColors.shift();
-            if (colorId === undefined) {
-                // 颜色不够：保持锁定，避免出现无法装钉的猫盒
-                cat.locked = true;
-                cat.state = SlotState.Locked;
-                cat.colorId = 0;
-                continue;
-            }
-
-            cat.colorId = colorId;
-            cat.state = SlotState.Idle;
-        }
-
-        state.catColorQueue = plan.catColors;
-        return plan;
+    /** 按颜色 id 取颜色定义，供界面渲染使用；找不到返回 null */
+    public static getColorById(id: number): ColorDef | null {
+        return BASE_COLORS.find((color) => color.id === id) ?? null;
     }
 
     /** 颜色数量规则：1 关 3 色；2~5 关 5 色；6~7 关 6 色；8~9 关 8 色；10 关以后 = 关卡号 */

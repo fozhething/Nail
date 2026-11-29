@@ -15,12 +15,21 @@ export class AssetLoader {
 
     /** 加载关卡预制体 lvl_N */
     public static async loadLevelPrefab(levelNumber: number): Promise<Prefab | null> {
+        return this.loadBundlePrefab(`lvl_${levelNumber}`);
+    }
+
+    /** 加载钉子预制体 */
+    public static async loadPinPrefab(): Promise<Prefab | null> {
+        return this.loadBundlePrefab('pin');
+    }
+
+    private static async loadBundlePrefab(name: string): Promise<Prefab | null> {
         const bundle = await this.getBundle();
         if (!bundle) {
             return null;
         }
 
-        const path = `${LEVEL_PREFAB_DIR}/lvl_${levelNumber}`;
+        const path = `${LEVEL_PREFAB_DIR}/${name}`;
         return this.loadAsset<Prefab>(bundle, path, Prefab);
     }
 

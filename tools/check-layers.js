@@ -17,6 +17,13 @@ const SCRIPTS_DIR = path.join(ROOT, 'assets', 'scripts');
 /** 允许 import 'cc' 的 ctrl 文件（读预制体结构需要 Node） */
 const CC_ALLOWLIST = new Set(['ctrl/LevelBuilder.ts']);
 
+/** 允许写账本顶层字段的文件：Builder 只负责构造，Controller 负责初始化与运行期修改 */
+const LEDGER_WRITERS = new Set(['ctrl/LevelBuilder.ts', 'ctrl/LevelController.ts']);
+
+/** 账本顶层字段被赋值 / 增删（测试 fixture 除外） */
+const LEDGER_ASSIGN =
+    /(?:^|[^.\w$])(?:this\.)?state\.(?:pins|cats|buffers|bucket|catColorQueue|progress)\s*(?:=(?!=)|\.push\(|\.splice\()/;
+
 /** 各层禁止 import 的目录 */
 const FORBIDDEN_IMPORTS = {
     data: ['../ctrl/', '../view/', '../tools/'],
@@ -83,7 +90,7 @@ function checkFile(fullPath, relativePath, errors) {
         }
 
         // 规则 3：data / ctrl 不得出现引擎符号
-        if ((zone === 'data' || zone === 'ctrl') && !CC_ALLOWLIST.has(relativePath)) {
+        if (zone === 'data' || zone === 'ctrl') {
             for (const symbol of FORBIDDEN_SYMBOLS) {
                 const pattern = new RegExp(`\\b${symbol}\\b`);
                 if (pattern.test(line)) {
@@ -92,6 +99,13 @@ function checkFile(fullPath, relativePath, errors) {
                     );
                 }
             }
+        }
+
+        // 规则 5：账本顶层字段只允许 LevelBuilder（构造）与 LevelController（初始化/运行期）写入
+        if (zone !== 'tests' && !LEDGER_WRITERS.has(relativePath) && LEDGER_ASSIGN.test(line)) {
+            errors.push(
+                `${relativePath}:${lineNo}  账本字段只允许 ctrl/LevelBuilder.ts 与 ctrl/LevelController.ts 写入`,
+            );
         }
     });
 

@@ -38,13 +38,10 @@
       },
       {
         "__id__": 24
-      },
-      {
-        "__id__": 26
       }
     ],
     "_prefab": {
-      "__id__": 28
+      "__id__": 27
     },
     "_lpos": {
       "__type__": "cc.Vec3",
@@ -574,23 +571,6 @@
   {
     "__type__": "cc.CompPrefabInfo",
     "fileId": "a3ULaO3opHf40ay92A44KR"
-  },
-  {
-    "__type__": "51476SSBuBIUYXVWXTm5IuR",
-    "_name": "",
-    "_objFlags": 0,
-    "__editorExtras__": {},
-    "node": {
-      "__id__": 1
-    },
-    "_enabled": true,
-    "__prefab": {
-      "__id__": 27
-    },
-    "pin_img": {
-      "__id__": 5
-    },
-    "_id": ""
   },
   {
     "__type__": "cc.CompPrefabInfo",

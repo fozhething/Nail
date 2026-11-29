@@ -28,7 +28,7 @@ export class LevelState {
     /** 暂存区，全局只有一个，用于存放暂时匹配不到猫盒的钉子 */
     bucket: BucketRuntime = { pinIds: [] };
 
-    /** 猫盒颜色队列：由 LevelColorInitializer 生成，CatColorSelector 每次取一个 */
+    /** 猫盒颜色队列：由 LevelController.initialize 写入，CatColorSelector 每次取一个 */
     catColorQueue: number[] = [];
 
     /** 本关的进度、金币和流程状态 */

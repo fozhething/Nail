@@ -11,7 +11,7 @@ import { LevelState } from '../data/LevelState';
 
 /**
  * 构建结果：数据账本 + 节点映射（数据层不保存 Node）。
- * 只包含结构，不包含颜色；颜色由 LevelColorInitializer.initialize 负责。
+ * 只包含结构，不包含颜色；颜色由 LevelColorInitializer 计算、LevelController.initialize 写入。
  */
 export interface LevelBuildResult {
     state: LevelState;
@@ -151,7 +151,8 @@ export class LevelBuilder {
             totalPins,
             placedPins: 0,
             coinsEarned: 0,
-            state: GameState.Playing,
+            // 装配阶段保持 Loading；LevelController.initialize 完成后才切到 Playing
+            state: GameState.Loading,
         };
 
         return {
@@ -193,20 +194,24 @@ export class LevelBuilder {
         );
     }
 
-    /** hole：父节点必须是 element */
+    /**
+     * hole：父节点必须是 element。
+     * 实例化后名字可能被改成 hole-001 / hole-004，所以用前缀匹配；
+     * 父节点的限制可以排除 hole 根节点内部的 hole 图片。
+     */
     private static isHole(node: Node): boolean {
         const parent = node.parent;
         return (
             !!parent &&
             parent.name.toLowerCase().startsWith('element') &&
-            node.name.toLowerCase() === 'hole'
+            node.name.toLowerCase().startsWith('hole')
         );
     }
 
     private static createPin(id: number, hole: HoleRef): PinRuntime {
         return {
             id,
-            colorId: 0, // 由 LevelColorInitializer.initialize 分配
+            colorId: 0, // 由 LevelController.initialize 分配
             layerId: hole.layerId,
             elementId: hole.elementId,
             holeId: id,
@@ -218,7 +223,7 @@ export class LevelBuilder {
         const locked = this.isLocked(slot);
         return {
             id: catId,
-            colorId: 0, // 由 LevelColorInitializer.initialize 分配
+            colorId: 0, // 由 LevelController.initialize 分配
             locked,
             state: locked ? SlotState.Locked : SlotState.Idle,
             pinIds: [],
@@ -249,9 +254,17 @@ export class LevelBuilder {
         return buffers.length > 0 ? buffers : emptyRoot.children;
     }
 
-    /** 约定：直接子节点 lock 处于 active 状态 = 锁定 */
+    /**
+     * 约定：lock 整棵子树都可见才算锁定。
+     * 预制体可能只隐藏 lock 的子节点，所以不能只看 lock 本身。
+     */
     private static isLocked(node: Node): boolean {
         const lock = node.getChildByName('lock');
-        return !!lock && lock.active;
+        return !!lock && this.isNodeFullyActive(lock);
+    }
+
+    /** 节点本身和所有后代都处于 active 才返回 true */
+    private static isNodeFullyActive(node: Node): boolean {
+        return node.active && node.children.every((child) => this.isNodeFullyActive(child));
     }
 }
