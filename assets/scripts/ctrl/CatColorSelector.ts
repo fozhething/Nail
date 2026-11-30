@@ -16,8 +16,12 @@ export class CatColorSelector {
      * @param catColorQueue 猫盒颜色队列，取走的颜色会从数组中移除
      * @returns 颜色编号；没有可用颜色时返回 null
      */
-    public static pickNext(state: LevelState, catColorQueue: number[]): number | null {
-        const remainingColors = this.collectRemainingColors(state);
+    public static pickNext(
+        state: LevelState,
+        catColorQueue: number[],
+        clickableColors: Set<number>,
+    ): number | null {
+        const remainingColors = this.collectRemainingColors(state, clickableColors);
         const usedByCats = this.collectCatColors(state);
 
         // 1. 还有钉子、且当前猫盒没用过
@@ -38,15 +42,19 @@ export class CatColorSelector {
         return catColorQueue.length > 0 ? catColorQueue.shift()! : null;
     }
 
-    /** 收集场上、缓冲位、暂存区里还剩的钉子颜色 */
-    private static collectRemainingColors(state: LevelState): Set<number> {
-        const colors = new Set<number>();
+    /**
+     * 收集玩家当前"能处理"的钉子颜色：
+     * - 能点（可见、未被遮挡）的场上钉子颜色；
+     * - 缓冲位 / 暂存区里已经拔下来、随时可匹配的钉子颜色。
+     * 被上层板材遮挡、暂时够不到的钉子不参与，避免选出玩家无法立即消除的颜色。
+     */
+    private static collectRemainingColors(
+        state: LevelState,
+        clickableColors: Set<number>,
+    ): Set<number> {
+        const colors = new Set<number>(clickableColors);
         for (const pin of state.pins) {
-            if (
-                pin.state === PinState.OnBoard ||
-                pin.state === PinState.InBuffer ||
-                pin.state === PinState.InBucket
-            ) {
+            if (pin.state === PinState.InBuffer || pin.state === PinState.InBucket) {
                 colors.add(pin.colorId);
             }
         }

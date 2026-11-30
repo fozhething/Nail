@@ -2,6 +2,8 @@ import {
     BucketRuntime,
     BufferSlotRuntime,
     CatSlotRuntime,
+    CircleShape,
+    ElementShape,
     GameState,
     LevelProgress,
     PinRuntime,
@@ -30,6 +32,15 @@ export class LevelState {
 
     /** 猫盒颜色队列：由 LevelController.initialize 写入，CatColorSelector 每次取一个 */
     catColorQueue: number[] = [];
+
+    /** 每颗钉子的碰撞圆（关卡本地坐标），遮挡判断用；键为 pinId */
+    pinShapes: Map<number, CircleShape> = new Map();
+
+    /** 每块板材的多边形轮廓，遮挡判断用 */
+    elementShapes: ElementShape[] = [];
+
+    /** 每层板材的颜色 id（对应 ColorDef.id）；每层一色，来自 11 基础色洗牌并跨关累进 */
+    layerColors: Map<number, number> = new Map();
 
     /** 本关的进度、金币和流程状态 */
     progress: LevelProgress = {

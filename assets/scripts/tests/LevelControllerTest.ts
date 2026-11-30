@@ -307,6 +307,77 @@ export class LevelControllerTest extends Component {
             check(state.progress.state === GameState.Win, '最后一组装完应过关');
         }
 
+        // 遮挡：被更高层且仍有钉子的板材盖住的钉子不可点
+        {
+            const state = createState(2);
+            state.pins = [
+                { ...makePin(1, 2), layerId: 1, elementId: 1 },
+                { ...makePin(2, 2), layerId: 2, elementId: 2 },
+            ];
+            state.pinShapes = new Map([
+                [1, { x: 0, y: 0, radius: 5 }],
+                [2, { x: 100, y: 100, radius: 5 }],
+            ]);
+            // 上层 element2 的多边形盖住 (0,0)，即盖住下层 pin1
+            state.elementShapes = [
+                {
+                    elementId: 2,
+                    layerId: 2,
+                    polygon: [
+                        { x: -10, y: -10 },
+                        { x: 10, y: -10 },
+                        { x: 10, y: 10 },
+                        { x: -10, y: 10 },
+                    ],
+                },
+            ];
+            state.cats = [makeCat(1, 2)];
+
+            const controller = new LevelController(state);
+
+            check(controller.pickPin(1) === false, '被上层板材盖住的钉子应拒绝');
+            check(state.pins[0].state === PinState.OnBoard, '被遮挡的钉子状态不应改变');
+
+            // 点走上层 pin2，element2 不再有 OnBoard 钉子，视为移除
+            check(controller.pickPin(2) === true, '未被遮挡的上层钉子应允许点击');
+
+            // 上层板材移除后，下层 pin1 不再被遮挡
+            check(controller.pickPin(1) === true, '上层板材移除后下层钉子应可点');
+        }
+
+        // 板子清空：最后一颗钉子点走后发 ElementCleared，非最后一颗不发
+        {
+            const state = createState(3);
+            state.pins = [
+                { ...makePin(1, 2), layerId: 1, elementId: 1 },
+                { ...makePin(2, 2), layerId: 1, elementId: 1 },
+                { ...makePin(3, 2), layerId: 1, elementId: 1 },
+            ];
+            state.cats = [makeCat(1, 2)];
+
+            const events: string[] = [];
+            const controller = new LevelController(state, (event) => events.push(event));
+
+            controller.pickPin(1);
+            check(
+                events.indexOf(GameEvents.ElementCleared) === -1,
+                '还有剩余钉子时不应发 ElementCleared',
+            );
+
+            controller.pickPin(2);
+            check(
+                events.indexOf(GameEvents.ElementCleared) === -1,
+                '仍有剩余钉子时仍不应发 ElementCleared',
+            );
+
+            controller.pickPin(3);
+            check(events.indexOf(GameEvents.ElementCleared) >= 0, '最后一颗钉子点走后应发 ElementCleared');
+            check(
+                events.filter((event) => event === GameEvents.ElementCleared).length === 1,
+                'ElementCleared 只应发一次',
+            );
+        }
+
         console.log(`[LevelControllerTest] 验收完成：${pass} 通过，${fail} 失败`);
     }
 }

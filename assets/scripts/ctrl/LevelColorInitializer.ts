@@ -1,6 +1,6 @@
 import { ColorDef, DEFAULT_RULES, RulesConfig } from '../data/GameTypes';
 
-/** 赛前配色结果：颜色池 + 钉子颜色队列 + 猫盒颜色队列 */
+/** 赛前配色结果：颜色池 + 钉子颜色队列 + 猫盒颜色队列 + 层颜色队列 */
 export interface LevelColorPlan {
     /** 本关实际使用的颜色种类数（不超过基础色数量） */
     colorCount: number;
@@ -10,6 +10,8 @@ export interface LevelColorPlan {
     pinColors: number[];
     /** 猫盒颜色队列，长度 = 总孔数 / 猫盒容量 */
     catColors: number[];
+    /** 层颜色队列，索引 0 对应 layerId=1；每层一色，从 11 基础色洗牌后按跨关索引循环取 */
+    layerColors: number[];
 }
 
 /** 11 个基础色，来自参考项目的 DataModel.base_color_arr */
@@ -28,11 +30,14 @@ const BASE_COLORS: readonly ColorDef[] = [
 ];
 
 /**
- * 赛前配色：根据关卡号和总孔数，准备颜色池、钉子颜色队列、猫盒颜色队列。
+ * 赛前配色：根据关卡号和总孔数，准备颜色池、钉子颜色队列、猫盒颜色队列、层颜色队列。
  *
  * 只处理数量与颜色，不依赖 Cocos，也不判断输赢。
  */
 export class LevelColorInitializer {
+    /** 跨关累进的层颜色索引；对应参考项目 DataModel.layer_color_index，不随关卡重置 */
+    private static layerColorIndex = 0;
+
     /**
      * 生成一关的颜色方案。
      *
@@ -40,11 +45,13 @@ export class LevelColorInitializer {
      * - 总孔数必须能被猫盒容量整除；
      * - 每种颜色每出现一次，生成 catCapacity 颗钉子，并配一个同色猫盒；
      * - 颜色不够时循环使用，同一种颜色可能出现多次（例如 12 孔 3 色：A、B、C、A）；
-     * - 钉子颜色队列和猫盒颜色队列分别洗牌。
+     * - 钉子颜色队列和猫盒颜色队列分别洗牌；
+     * - 层颜色每层一色，从 11 基础色洗牌后按跨关累进的索引循环取（复刻原项目 get_layer_color）。
      */
     public static createPlan(
         level: number,
         totalPins: number,
+        layerCount: number,
         rules: RulesConfig = DEFAULT_RULES,
     ): LevelColorPlan {
         if (totalPins <= 0) {
@@ -59,7 +66,9 @@ export class LevelColorInitializer {
         const needCats = totalPins / rules.catCapacity;
         // 基础色只有 11 个，超过时循环使用
         const colorCount = Math.min(this.getColorCount(level), BASE_COLORS.length);
-        const colorPool = this.shuffle(BASE_COLORS.slice()).slice(0, colorCount);
+        // 本关内钉子/猫盒/层共用同一份洗牌结果（对应原项目 random_base_color 洗一次）
+        const shuffled = this.shuffle(BASE_COLORS.slice());
+        const colorPool = shuffled.slice(0, colorCount);
 
         if (colorPool.length === 0) {
             throw new Error('颜色池为空');
@@ -79,11 +88,19 @@ export class LevelColorInitializer {
         this.shuffle(pinColors);
         this.shuffle(catColors);
 
+        // 层颜色：每层一色，从洗牌后的 11 基础色里按跨关索引循环取
+        const layerColors: number[] = [];
+        for (let i = 0; i < layerCount; i++) {
+            layerColors.push(shuffled[this.layerColorIndex % shuffled.length].id);
+            this.layerColorIndex += 1;
+        }
+
         return {
             colorCount,
             colorPool,
             pinColors,
             catColors,
+            layerColors,
         };
     }
 

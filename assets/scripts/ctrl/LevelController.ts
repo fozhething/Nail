@@ -5,6 +5,8 @@ import {
     GameEventName,
     GameEvents,
     GameState,
+    PinMove,
+    PinsBackfilledPayload,
     PinRuntime,
     PinState,
     RulesConfig,
@@ -12,17 +14,8 @@ import {
 } from '../data/GameTypes';
 import { LevelState } from '../data/LevelState';
 import { CatColorSelector } from './CatColorSelector';
+import { isPolygonCoveringCircle } from './Geometry';
 import { LevelColorInitializer } from './LevelColorInitializer';
-
-/**
- * 钉子被放置的位置，供界面做飞行动画。
- */
-export interface PinPlacement {
-    kind: 'cat' | 'buffer';
-    id: number;
-    /** 在猫盒里的槽位序号；缓冲位固定为 0 */
-    index: number;
-}
 
 /**
  * 关卡规则执行者（裁判）。
@@ -43,11 +36,15 @@ export interface PinPlacement {
 export class LevelController {
     // #region 依赖与构造
 
-    /** 记录每颗钉子最终落在哪，界面动画用；猫盒清空后仍然保留 */
-    private placements = new Map<number, PinPlacement>();
+    /**
+     * 遮挡判定的半径系数：只有板材盖到钉子圆心这么近（覆盖到内圈）才算遮挡，
+     * 只压到钉子外圈一点点不算。参考原项目较宽松的覆盖判断，避免判定过严导致
+     * 明明只被压了一点的钉子也点不动。
+     */
+    private static readonly PIN_BLOCK_RADIUS_FACTOR = 0.5;
 
     /** 已经装满、但界面动画还没播完的猫盒 */
-    private awaitingAnimation = new Set<number>();
+    private pendingCatAnimations = new Set<number>();
 
     constructor(
         private readonly state: LevelState,
@@ -64,13 +61,13 @@ export class LevelController {
      * 由装配入口在构造完成后调用一次；颜色方案由 LevelColorInitializer 纯计算。
      * 初始化完成后才进入 Playing，避免未就绪就被操作。
      */
-    public initialize(levelNumber: number): void {
-        this.placements.clear();
-        this.awaitingAnimation.clear();
+    public initialize(levelNumber: number, layerCount: number): void {
+        this.pendingCatAnimations.clear();
 
         const plan = LevelColorInitializer.createPlan(
             levelNumber,
             this.state.pins.length,
+            layerCount,
             this.rules,
         );
 
@@ -78,14 +75,27 @@ export class LevelController {
             this.state.pins[i].colorId = plan.pinColors[i];
         }
 
+        this.state.layerColors = new Map(
+            plan.layerColors.map((colorId, index) => [index + 1, colorId]),
+        );
+
+        // 猫盒换色队列先整体放入，再让 CatColorSelector 逐个挑（初始猫盒也走这里），
+        // 保证初始猫盒优先拿到“玩家当前能点到的颜色”，而不是直接按洗牌顺序取。
+        this.state.catColorQueue = plan.catColors.slice();
+        const clickableColors = this.getClickablePinColors();
+
         for (const cat of this.state.cats) {
             if (cat.locked) {
                 cat.colorId = 0;
                 continue;
             }
 
-            const colorId = plan.catColors.shift();
-            if (colorId === undefined) {
+            const colorId = CatColorSelector.pickNext(
+                this.state,
+                this.state.catColorQueue,
+                clickableColors,
+            );
+            if (colorId === null) {
                 // 颜色不够：保持锁定，避免出现无法装钉的猫盒
                 cat.locked = true;
                 cat.state = SlotState.Locked;
@@ -97,7 +107,6 @@ export class LevelController {
             cat.state = SlotState.Idle;
         }
 
-        this.state.catColorQueue = plan.catColors;
         this.state.progress.state = GameState.Playing;
     }
 
@@ -122,19 +131,21 @@ export class LevelController {
             return false;
         }
 
-        // TODO（遮挡）：判断是否被上层板材盖住。
-        // 依赖 BoardView 提供的多边形数据，暂不在数据层实现。
+        // 遮挡守卫：钉子的圆被更高层且尚未移除的板材盖住则不可点
+        if (this.isPinBlocked(pin)) {
+            return false;
+        }
 
         // 优先放入猫盒
         const cat = this.findCatFor(pin);
         if (cat) {
             const willFull = this.movePinToCat(pin, cat);
-            this.placements.set(pin.id, {
-                kind: 'cat',
-                id: cat.id,
-                index: cat.pinIds.length - 1,
-            });
-            this.emit(GameEvents.PinPicked, pin);
+            const move: PinMove = {
+                pinId: pin.id,
+                placement: { kind: 'cat', id: cat.id, index: cat.pinIds.length - 1 },
+            };
+            this.emit(GameEvents.PinPicked, move);
+            this.notifyElementClearedIfEmpty(pin);
 
             if (willFull) {
                 this.completeCat(cat);
@@ -153,8 +164,12 @@ export class LevelController {
         }
 
         this.movePinToBuffer(pin, buffer);
-        this.placements.set(pin.id, { kind: 'buffer', id: buffer.id, index: 0 });
-        this.emit(GameEvents.PinPicked, pin);
+        const move: PinMove = {
+            pinId: pin.id,
+            placement: { kind: 'buffer', id: buffer.id, index: 0 },
+        };
+        this.emit(GameEvents.PinPicked, move);
+        this.notifyElementClearedIfEmpty(pin);
 
         // 放进去之后，缓冲位全满：失败
         if (!this.findFreeBuffer()) {
@@ -193,25 +208,38 @@ export class LevelController {
         return this.state.cats.find((cat) => cat.id === catId);
     }
 
-    /**
-     * 查询某颗钉子最终被放到了哪里，供界面做飞行动画。
-     * 返回 null 表示钉子还在板上。
-     */
-    public getPinPlacement(pinId: number): PinPlacement | null {
-        for (const cat of this.state.cats) {
-            const index = cat.pinIds.indexOf(pinId);
-            if (index >= 0) {
-                return { kind: 'cat', id: cat.id, index };
-            }
-        }
-        for (const buffer of this.state.buffers) {
-            if (buffer.pinId === pinId) {
-                return { kind: 'buffer', id: buffer.id, index: 0 };
-            }
-        }
+    /** 某层的板材颜色 id（只读，供界面给板材染色）；未分配返回 0 */
+    public getLayerColor(layerId: number): number {
+        return this.state.layerColors.get(layerId) ?? 0;
+    }
 
-        // 猫盒清空后，钉子记录已经不在了，但界面动画仍需要最终落点
-        return this.placements.get(pinId) ?? null;
+    /** 某层还存活（上面仍有 OnBoard 钉子）的板材数量（只读，供界面做分层显示） */
+    public getAliveElementCount(layerId: number): number {
+        const alive = new Set<number>();
+        for (const pin of this.state.pins) {
+            if (pin.layerId === layerId && pin.state === PinState.OnBoard) {
+                alive.add(pin.elementId);
+            }
+        }
+        return alive.size;
+    }
+
+    /**
+     * 当前玩家能点（可见且未被上层板材遮挡）的钉子颜色集合（只读，供换色选色用）。
+     * 只统计仍在板上的钉子；被遮挡的钉子玩家暂时够不到，不参与选色。
+     */
+    public getClickablePinColors(): Set<number> {
+        const colors = new Set<number>();
+        for (const pin of this.state.pins) {
+            if (pin.state !== PinState.OnBoard) {
+                continue;
+            }
+            if (this.isPinBlocked(pin)) {
+                continue;
+            }
+            colors.add(pin.colorId);
+        }
+        return colors;
     }
 
     /** 按编号找钉子 */
@@ -272,6 +300,38 @@ export class LevelController {
         return this.state.progress.state === GameState.Playing;
     }
 
+    /**
+     * 遮挡判断：钉子的圆是否被"更高层且尚未移除"的板材盖住。
+     * 板材"尚未移除" = 它上面还有没被点走的钉子（OnBoard）。
+     */
+    private isPinBlocked(pin: PinRuntime): boolean {
+        const circle = this.state.pinShapes.get(pin.id);
+        if (!circle) {
+            return false;
+        }
+
+        for (const element of this.state.elementShapes) {
+            if (element.layerId <= pin.layerId) {
+                continue;
+            }
+            if (!this.isElementAlive(element.elementId)) {
+                continue;
+            }
+            const blockRadius = circle.radius * LevelController.PIN_BLOCK_RADIUS_FACTOR;
+            if (isPolygonCoveringCircle(circle.x, circle.y, blockRadius, element.polygon)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 一块板材是否"还存在"：它上面是否还有未被点走的钉子 */
+    private isElementAlive(elementId: number): boolean {
+        return this.state.pins.some(
+            (pin) => pin.elementId === elementId && pin.state === PinState.OnBoard,
+        );
+    }
+
     /** 猫盒能否接收这颗钉子 */
     private canPutInCat(cat: CatSlotRuntime, pin: PinRuntime): boolean {
         return (
@@ -310,6 +370,16 @@ export class LevelController {
         buffer.pinId = pin.id;
     }
 
+    /** 钉子离开板材后，若该板材已没有 OnBoard 钉子，则发出 ElementCleared 事件 */
+    private notifyElementClearedIfEmpty(pin: PinRuntime): void {
+        if (!this.isElementAlive(pin.elementId)) {
+            this.emit(GameEvents.ElementCleared, {
+                elementId: pin.elementId,
+                layerId: pin.layerId,
+            });
+        }
+    }
+
     /** 猫盒装满后的结算：加进度、加金币、判断过关 */
     private completeCat(cat: CatSlotRuntime): void {
         const filledPinIds = cat.pinIds.slice();
@@ -317,7 +387,7 @@ export class LevelController {
 
         cat.state = SlotState.Done;
         cat.pinIds = [];
-        this.awaitingAnimation.add(cat.id);
+        this.pendingCatAnimations.add(cat.id);
 
         this.state.progress.placedPins += count;
         this.state.progress.coinsEarned += count;
@@ -342,7 +412,7 @@ export class LevelController {
      * 换不换色、是否判负仍由控制器决定，View 只负责回报。
      */
     public onCatAnimationFinished(catId: number): void {
-        this.awaitingAnimation.delete(catId);
+        this.pendingCatAnimations.delete(catId);
 
         if (this.state.progress.state === GameState.Win) {
             for (const cat of this.state.cats) {
@@ -350,7 +420,7 @@ export class LevelController {
                     cat.pinIds = [];
                 }
             }
-            this.awaitingAnimation.clear();
+            this.pendingCatAnimations.clear();
             return;
         }
 
@@ -390,7 +460,7 @@ export class LevelController {
 
         // 还有别的猫盒动画没播完时继续等待
         this.state.progress.state =
-            this.awaitingAnimation.size > 0 ? GameState.Resolving : GameState.Playing;
+            this.pendingCatAnimations.size > 0 ? GameState.Resolving : GameState.Playing;
     }
 
     /** 对局是否已经结束（胜或负） */
@@ -432,7 +502,11 @@ export class LevelController {
      * 颜色由 CatColorSelector 从场上剩余钉子和猫盒颜色队列中挑选。
      */
     private refillCat(cat: CatSlotRuntime): void {
-        const colorId = CatColorSelector.pickNext(this.state, this.state.catColorQueue);
+        const colorId = CatColorSelector.pickNext(
+            this.state,
+            this.state.catColorQueue,
+            this.getClickablePinColors(),
+        );
         if (colorId === null) {
             // 没有可用颜色：如果还没过关，说明剩余钉子无法再被消掉，判负
             const onBoard = this.state.pins.filter((pin) => pin.state === PinState.OnBoard).length;
@@ -455,7 +529,7 @@ export class LevelController {
 
         cat.colorId = colorId;
         cat.state = SlotState.Idle;
-        this.emit(GameEvents.CatRefilled, cat);
+        this.emit(GameEvents.CatRefilled, { catId: cat.id });
 
         // 新颜色上场后，把缓冲位里同色的钉子吸回猫盒
         this.pullFromBuffers(cat);
@@ -466,7 +540,7 @@ export class LevelController {
      * 如果因此装满，继续走正常的装满结算（可能触发下一次换色）。
      */
     private pullFromBuffers(cat: CatSlotRuntime): void {
-        const movedIds: number[] = [];
+        const moved: PinMove[] = [];
 
         while (cat.pinIds.length < this.rules.catCapacity) {
             const buffer = this.state.buffers.find((item) => {
@@ -489,30 +563,33 @@ export class LevelController {
 
             buffer.pinId = null;
             const willFull = this.movePinToCat(pin, cat);
-            this.placements.set(pin.id, {
-                kind: 'cat',
-                id: cat.id,
-                index: cat.pinIds.length - 1,
+            moved.push({
+                pinId: pin.id,
+                placement: { kind: 'cat', id: cat.id, index: cat.pinIds.length - 1 },
             });
-            this.emit(GameEvents.PinPicked, pin);
-            movedIds.push(pin.id);
 
             if (willFull) {
-                this.emit(GameEvents.PinsBackfilled, { catId: cat.id, pinIds: movedIds });
+                this.emitPinsBackfilled(cat.id, moved);
                 console.log(
-                    `[LevelController] 缓冲位回填 ${movedIds.length} 颗钉子到猫盒 ${cat.id}，猫盒装满`,
+                    `[LevelController] 缓冲位回填 ${moved.length} 颗钉子到猫盒 ${cat.id}，猫盒装满`,
                 );
                 this.completeCat(cat);
                 return;
             }
         }
 
-        if (movedIds.length > 0) {
-            this.emit(GameEvents.PinsBackfilled, { catId: cat.id, pinIds: movedIds });
+        if (moved.length > 0) {
+            this.emitPinsBackfilled(cat.id, moved);
             console.log(
-                `[LevelController] 缓冲位回填 ${movedIds.length} 颗钉子到猫盒 ${cat.id}`,
+                `[LevelController] 缓冲位回填 ${moved.length} 颗钉子到猫盒 ${cat.id}`,
             );
         }
+    }
+
+    /** 统一发出 PinsBackfilled 事件，载荷带每颗钉子的落点，供界面播放回填动画 */
+    private emitPinsBackfilled(catId: number, moved: PinMove[]): void {
+        const payload: PinsBackfilledPayload = { catId, pins: moved };
+        this.emit(GameEvents.PinsBackfilled, payload);
     }
 
     // #endregion

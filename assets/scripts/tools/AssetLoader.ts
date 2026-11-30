@@ -1,4 +1,4 @@
-import { Asset, assetManager, AssetManager, Prefab } from 'cc';
+import { Asset, assetManager, AssetManager, Prefab, resources, SpriteAtlas, SpriteFrame } from 'cc';
 
 const BUNDLE_NAME = 'bundle';
 const LEVEL_PREFAB_DIR = 'Preload/Prefabs';
@@ -21,6 +21,42 @@ export class AssetLoader {
     /** 加载钉子预制体 */
     public static async loadPinPrefab(): Promise<Prefab | null> {
         return this.loadBundlePrefab('pin');
+    }
+
+    /**
+     * 从 resources 图集里加载一张精灵帧（例如按钮背景 btn_green）。
+     * @param atlasPath resources 下的图集路径，例如 images/p_imgs
+     * @param frameName 图集里的精灵帧名
+     */
+    public static async loadSpriteFrame(
+        atlasPath: string,
+        frameName: string,
+    ): Promise<SpriteFrame | null> {
+        const atlas = await this.loadResourcesAsset<SpriteAtlas>(atlasPath, SpriteAtlas);
+        if (!atlas) {
+            return null;
+        }
+        const frame = atlas.getSpriteFrame(frameName);
+        if (!frame) {
+            console.error(`[AssetLoader] 图集中找不到精灵帧：${frameName}（${atlasPath}）`);
+        }
+        return frame ?? null;
+    }
+
+    private static loadResourcesAsset<T extends Asset>(
+        path: string,
+        type: new () => T,
+    ): Promise<T | null> {
+        return new Promise<T | null>((resolve) => {
+            resources.load(path, type, (error, asset) => {
+                if (error || !asset) {
+                    console.error(`[AssetLoader] resources 加载失败：${path}`, error);
+                    resolve(null);
+                    return;
+                }
+                resolve(asset as T);
+            });
+        });
     }
 
     private static async loadBundlePrefab(name: string): Promise<Prefab | null> {

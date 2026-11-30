@@ -1,10 +1,13 @@
-import { Node } from 'cc';
+import { Node, PolygonCollider2D, UITransform, Vec3 } from 'cc';
 import {
     BufferSlotRuntime,
     CatSlotRuntime,
+    CircleShape,
+    ElementShape,
     GameState,
     PinRuntime,
     PinState,
+    Point,
     SlotState,
 } from '../data/GameTypes';
 import { LevelState } from '../data/LevelState';
@@ -21,6 +24,8 @@ export interface LevelBuildResult {
     layerOrder: number[];
     /** elementId → 板材节点 */
     elementNodes: Map<number, Node>;
+    /** elementId → 所在层 id */
+    elementLayers: Map<number, number>;
     /** holeId（等于 pinId）→ 孔节点 */
     holeNodes: Map<number, Node>;
     /** catId → 猫盒节点 */
@@ -53,6 +58,9 @@ interface HoleRef {
  * - 猫盒/缓冲位的锁定状态读取各自的 lock 子节点。
  */
 export class LevelBuilder {
+    /** 钉子的碰撞半径，与 pin.prefab 的 CircleCollider2D.radius 一致 */
+    private static readonly PIN_COLLIDER_RADIUS = 22;
+
     /**
      * 根据场景里的关卡节点生成账本。
      * @param levelNode 关卡根节点（lvl_N 或运行时的 lvl_x）
@@ -105,8 +113,16 @@ export class LevelBuilder {
         }
 
         const elementNodes = new Map<number, Node>();
+        const elementLayers = new Map<number, number>();
+        const elementShapes: ElementShape[] = [];
         elements.forEach((element, index) => {
-            elementNodes.set(index + 1, element.node);
+            const elementId = index + 1;
+            elementNodes.set(elementId, element.node);
+            elementLayers.set(elementId, element.layerId);
+            const polygon = this.readElementPolygon(element.node);
+            if (polygon.length >= 3) {
+                elementShapes.push({ elementId, layerId: element.layerId, polygon });
+            }
         });
 
         const holes: HoleRef[] = [];
@@ -129,6 +145,10 @@ export class LevelBuilder {
 
         const state = new LevelState();
         state.pins = holes.map((hole, index) => this.createPin(index + 1, hole));
+        state.pinShapes = new Map(
+            holes.map((hole, index) => [index + 1, this.readPinCircle(hole.node)]),
+        );
+        state.elementShapes = elementShapes;
 
         const catNodes = new Map<number, Node>();
         const slotNodes = this.collectSlotNodes(slotRoot);
@@ -160,6 +180,7 @@ export class LevelBuilder {
             layerNodes,
             layerOrder,
             elementNodes,
+            elementLayers,
             holeNodes,
             catNodes,
             bufferNodes,
@@ -266,5 +287,31 @@ export class LevelBuilder {
     /** 节点本身和所有后代都处于 active 才返回 true */
     private static isNodeFullyActive(node: Node): boolean {
         return node.active && node.children.every((child) => this.isNodeFullyActive(child));
+    }
+
+    /**
+     * 读一块板材的多边形轮廓（世界坐标）。
+     * PolygonCollider2D 挂在 element 的 img 子节点上，仅作形状数据容器（通常 _enabled=false），
+     * 因此读取必须在 stripPhysics 之前进行。
+     */
+    private static readElementPolygon(elementNode: Node): Point[] {
+        const collider = elementNode.getComponentInChildren(PolygonCollider2D);
+        if (!collider) {
+            return [];
+        }
+        const transform = collider.node.getComponent(UITransform);
+        if (!transform) {
+            return [];
+        }
+        return collider.points.map((p) => {
+            const world = transform.convertToWorldSpaceAR(new Vec3(p.x, p.y, 0));
+            return { x: world.x, y: world.y };
+        });
+    }
+
+    /** 钉子的碰撞圆：圆心取孔节点世界位置，半径与 pin 预制体一致 */
+    private static readPinCircle(holeNode: Node): CircleShape {
+        const world = holeNode.worldPosition;
+        return { x: world.x, y: world.y, radius: this.PIN_COLLIDER_RADIUS };
     }
 }

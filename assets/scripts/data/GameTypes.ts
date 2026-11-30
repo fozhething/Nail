@@ -136,6 +136,8 @@ export const GameEvents = {
     CatRefilled: 'game:cat-refilled',
     /** 缓冲位里的同色钉子被吸回猫盒；界面据此播放回填动画 */
     PinsBackfilled: 'game:pins-backfilled',
+    /** 一块板材上的钉子已被点光；界面据此播放板子掉落动画 */
+    ElementCleared: 'game:element-cleared',
     /** 过关进度变化；HUD 更新进度条 */
     ProgressChanged: 'game:progress-changed',
     /** 金币变化；HUD 更新金币数字 */
@@ -148,6 +150,45 @@ export const GameEvents = {
 
 /** 所有合法事件名的联合类型，EventBus 用它做类型检查 */
 export type GameEventName = (typeof GameEvents)[keyof typeof GameEvents];
+
+/**
+ * 钉子的落点，界面据此做飞行动画。
+ * index 是猫盒里的槽位序号；缓冲位固定为 0。
+ */
+export interface PinPlacement {
+    kind: 'cat' | 'buffer';
+    id: number;
+    index: number;
+}
+
+/** 一颗钉子被移动的条目：PinPicked 的载荷，也是 PinsBackfilled 里的一条 */
+export interface PinMove {
+    pinId: number;
+    placement: PinPlacement;
+}
+
+/** PinsBackfilled 事件载荷：缓冲位里若干钉子被吸回猫盒 */
+export interface PinsBackfilledPayload {
+    catId: number;
+    pins: PinMove[];
+}
+
+/** CatFilled 事件载荷：某猫盒装满 */
+export interface CatFilledPayload {
+    catId: number;
+    pinIds: number[];
+}
+
+/** CatRefilled 事件载荷：某猫盒换色重新入场 */
+export interface CatRefilledPayload {
+    catId: number;
+}
+
+/** ElementCleared 事件载荷：某块板材上的钉子已被点光 */
+export interface ElementClearedPayload {
+    elementId: number;
+    layerId: number;
+}
 
 /**
  * 全局规则，对应参考项目的：
@@ -177,3 +218,26 @@ export const DEFAULT_RULES: RulesConfig = {
     videoUseLimit: 5,     // 每关每个道具广告 5 次
     visibleLayerCount: 4, // 显示前 4 层
 };
+
+/** 二维点；遮挡判断的几何数据用，纯数据、不依赖 cc */
+export interface Point {
+    x: number;
+    y: number;
+}
+
+/** 一颗钉子的碰撞圆（圆心 + 半径），遮挡判断用；坐标为关卡本地坐标 */
+export interface CircleShape {
+    x: number;
+    y: number;
+    radius: number;
+}
+
+/** 一块板材的多边形轮廓，遮挡判断用；顶点按顺序首尾相连，坐标为关卡本地坐标 */
+export interface ElementShape {
+    /** 板材编号，对应 PinRuntime.elementId */
+    elementId: number;
+    /** 所在层编号，对应 PinRuntime.layerId */
+    layerId: number;
+    /** 多边形顶点 */
+    polygon: Point[];
+}

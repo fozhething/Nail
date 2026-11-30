@@ -1,5 +1,5 @@
 import { _decorator, Color, Component, Node, Sprite, tween, Vec3 } from 'cc';
-import { LevelController, PinPlacement } from '../ctrl/LevelController';
+import { LevelController } from '../ctrl/LevelController';
 import { PinState } from '../data/GameTypes';
 
 const { ccclass } = _decorator;
@@ -14,20 +14,13 @@ export interface PinViewOptions {
     emptyRing: Node | null;
     /** 钉子颜色 */
     color: Color | null;
-    /** 取目标位置的世界坐标，用于飞行动画 */
-    getTargetWorld:
-        | ((kind: 'cat' | 'buffer', id: number, index: number) => Vec3 | null)
-        | null;
-    /** 钉子落位后的回调，由 BoardView 负责把外观挂到槽位上 */
-    onLanded: ((pinId: number) => void) | null;
-    /** 钉子开始飞行时的回调，BoardView 用它避免同步逻辑抢走飞行中的外观 */
-    onTakeOff: ((pinId: number) => void) | null;
 }
 
 /**
  * 单颗钉子的显示与点击。
  *
- * 动画参考原项目：挡住时左右抖动；放入猫盒/缓冲位时放大旋转，再飞向目标。
+ * 只负责：点击转发给 Controller、刷新自己的孔位外观（钉子/空孔）、被挡住时抖动。
+ * 飞行动画不在这里播，由 BoardView 经 PresentationDirector 统一调度。
  */
 @ccclass('PinView')
 export class PinView extends Component {
@@ -38,9 +31,6 @@ export class PinView extends Component {
         body: null,
         emptyRing: null,
         color: null,
-        getTargetWorld: null,
-        onLanded: null,
-        onTakeOff: null,
     };
     private picked = false;
 
@@ -64,95 +54,14 @@ export class PinView extends Component {
             return;
         }
 
-        // 先标记“这颗钉子即将飞行”，避免 Controller 在同一次点击里发出的
-        // CatFilled 事件误以为它已经落位，提前播放装满动画
-        this.options.onTakeOff?.(this.pinId);
-
+        // 逻辑层决定能否拔起、去向哪里；动画由导演调度，本类不自行飞。
         if (!this.controller.pickPin(this.pinId)) {
-            // 被拒绝（可能被上层挡住，或已经结束）：取消飞行标记并抖一下
-            this.options.onLanded?.(this.pinId);
             this.playBlocked();
             return;
         }
 
         this.picked = true;
-
-        const pin = this.controller.getPin(this.pinId);
-        if (pin) {
-            const where =
-                pin.state === PinState.InCat
-                    ? '猫盒'
-                    : pin.state === PinState.InBuffer
-                      ? '缓冲位'
-                      : '未进入';
-            console.log(`[PinView] 钉子 ${this.pinId} → ${where}`);
-        }
-
-        const placement = this.controller.getPinPlacement(this.pinId);
-        this.flyTo(placement, () => {
-            this.render();
-            this.options.onLanded?.(this.pinId);
-        });
-    }
-
-    /** 放大、旋转，再飞向目标（按世界坐标插值） */
-    private flyTo(placement: PinPlacement | null, done: () => void): void {
-        const visual = this.options.pinVisual;
-        const target =
-            placement && this.options.getTargetWorld
-                ? this.options.getTargetWorld(placement.kind, placement.id, placement.index)
-                : null;
-
-        if (!visual || !target) {
-            done();
-            return;
-        }
-
-        const start = visual.worldPosition.clone();
-        const end = target.clone();
-        const middle = new Vec3(
-            (start.x + end.x) / 2,
-            (start.y + end.y) / 2 + 80,
-            0,
-        );
-
-        const move = { t: 0 };
-        let from = start.clone();
-        let to = middle;
-        const apply = () => {
-            if (!visual.isValid) {
-                return;
-            }
-            visual.setWorldPosition(
-                from.x + (to.x - from.x) * move.t,
-                from.y + (to.y - from.y) * move.t,
-                from.z + (to.z - from.z) * move.t,
-            );
-        };
-
-        tween(move)
-            .to(0.18, { t: 1 }, { easing: 'quadInOut', onUpdate: apply })
-            .call(() => {
-                from = middle.clone();
-                to = end.clone();
-                move.t = 0;
-            })
-            .to(0.16, { t: 1 }, { easing: 'quadInOut', onUpdate: apply })
-            .call(() => done())
-            .start();
-
-        tween(visual)
-            .to(
-                0.18,
-                { scale: new Vec3(1.6, 1.6, 1), angle: 180 },
-                { easing: 'quadInOut' },
-            )
-            .to(
-                0.16,
-                { scale: new Vec3(1, 1, 1), angle: 360 },
-                { easing: 'quadInOut' },
-            )
-            .start();
+        this.render();
     }
 
     /** 被拒绝时的左右抖动 */

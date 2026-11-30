@@ -22,7 +22,7 @@ const LEDGER_WRITERS = new Set(['ctrl/LevelBuilder.ts', 'ctrl/LevelController.ts
 
 /** 账本顶层字段被赋值 / 增删（测试 fixture 除外） */
 const LEDGER_ASSIGN =
-    /(?:^|[^.\w$])(?:this\.)?state\.(?:pins|cats|buffers|bucket|catColorQueue|progress)\s*(?:=(?!=)|\.push\(|\.splice\()/;
+    /(?:^|[^.\w$])(?:this\.)?state\.(?:pins|cats|buffers|bucket|catColorQueue|progress|pinShapes|elementShapes)\s*(?:=(?!=)|\.push\(|\.splice\()/;
 
 /** 各层禁止 import 的目录 */
 const FORBIDDEN_IMPORTS = {

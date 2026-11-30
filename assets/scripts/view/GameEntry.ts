@@ -1,11 +1,20 @@
 import { _decorator, Component, instantiate, Node } from 'cc';
-import { GameEvents } from '../data/GameTypes';
+import {
+    CatFilledPayload,
+    CatRefilledPayload,
+    ElementClearedPayload,
+    GameEventName,
+    GameEvents,
+    PinMove,
+    PinsBackfilledPayload,
+} from '../data/GameTypes';
 import { LevelBuilder } from '../ctrl/LevelBuilder';
 import { LevelController } from '../ctrl/LevelController';
 import { AssetLoader } from '../tools/AssetLoader';
 import { BoardView } from './BoardView';
 import { HudView } from './HudView';
 import { stripPhysics } from './NodeUtils';
+import { PresentationDirector } from './PresentationDirector';
 
 const { ccclass, property } = _decorator;
 
@@ -31,16 +40,25 @@ export class GameEntry extends Component {
 
     private boardView: BoardView | null = null;
     private hudView: HudView | null = null;
+    /** 动画顺序的唯一负责人：Controller 事件翻译成动画任务后入队 */
+    private readonly director = new PresentationDirector();
+    /** 当前正在游玩的关卡号；下一关 = currentLevel + 1 */
+    private currentLevel = 1;
 
     start() {
         void this.startLevel(this.levelNumber);
     }
 
     private async startLevel(levelNumber: number): Promise<void> {
+        this.currentLevel = levelNumber;
         try {
             console.log(`[GameEntry] 开始加载第 ${levelNumber} 关`);
             const levelNode = await this.loadLevelNode(levelNumber);
             if (!levelNode) {
+                if (levelNumber !== 1) {
+                    console.warn(`[GameEntry] 第 ${levelNumber} 关不存在，回退到第 1 关`);
+                    await this.startLevel(1);
+                }
                 return;
             }
 
@@ -50,36 +68,42 @@ export class GameEntry extends Component {
                 this.emptyRoot,
                 levelNumber,
             );
-            const controller = new LevelController(result.state, (event, payload) => {
-                if (event === GameEvents.CatFilled) {
-                    const data = payload as { catId: number; pinIds: number[] };
-                    this.boardView?.onCatFilled(data.catId, data.pinIds);
-                } else if (event === GameEvents.CatRefilled) {
-                    const cat = payload as { id: number };
-                    this.boardView?.onCatRefilled(cat.id);
-                } else if (event === GameEvents.PinsBackfilled) {
-                    const data = payload as { catId: number; pinIds: number[] };
-                    this.boardView?.onPinsBackfilled(data.catId, data.pinIds);
-                } else if (event === GameEvents.LevelLose) {
-                    const reason = typeof payload === 'string' ? payload : '缓冲位已满';
-                    this.hudView?.showLose(reason);
-                } else if (event === GameEvents.LevelWin) {
-                    this.hudView?.showWin();
-                }
-            });
-            controller.initialize(levelNumber);
+            // 几何数据已采集进账本，现在剥掉物理组件，避免运行时 updateSize 报错
+            stripPhysics(levelNode);
+            // 立即隐藏所有层：下面还要异步加载钉子预制体和按钮图集，
+            // 不能让关卡根节点在这期间把所有板子一次性闪出来，否则切关时会跳一下。
+            // BoardView.setup 会重新按堆叠规则显示前几层。
+            for (const layerNode of result.layerNodes.values()) {
+                layerNode.active = false;
+            }
 
-            this.hudView = new HudView();
-            this.hudView.setup(this.node);
-            this.hudView.hide();
+            const controller = new LevelController(result.state, (event, payload) => {
+                this.enqueueEvent(event, payload);
+            });
+            controller.initialize(levelNumber, result.layerOrder.length);
 
             const pinPrefab = await AssetLoader.loadPinPrefab();
+            const buttonFrame = await AssetLoader.loadSpriteFrame('images/p_imgs', 'btn_green');
+
+            this.hudView = new HudView();
+            this.hudView.setup(
+                this.node,
+                buttonFrame,
+                () => void this.restartNext(),
+                () => void this.restartCurrent(),
+            );
+            this.hudView.hide();
+
             this.boardView = new BoardView();
             this.boardView.setup(
                 controller,
                 result.holeNodes,
                 result.catNodes,
                 result.bufferNodes,
+                result.elementNodes,
+                result.layerNodes,
+                result.layerOrder,
+                result.elementLayers,
                 pinPrefab,
             );
 
@@ -101,6 +125,99 @@ export class GameEntry extends Component {
         }
     }
 
+    /** 清理当前关卡的所有运行时状态，为重新加载做准备 */
+    private resetLevel(): void {
+        this.director.clear();
+        if (this.boardView) {
+            this.boardView.dispose();
+            this.boardView = null;
+        }
+        if (this.hudView) {
+            this.hudView.hide();
+        }
+        this.layerRoot.removeAllChildren();
+    }
+
+    /** 通关后进入下一关 */
+    private async restartNext(): Promise<void> {
+        this.resetLevel();
+        await this.startLevel(this.currentLevel + 1);
+    }
+
+    /** 失败后重开当前关 */
+    private async restartCurrent(): Promise<void> {
+        this.resetLevel();
+        await this.startLevel(this.currentLevel);
+    }
+
+    /**
+     * 把 Controller 事件翻译成动画任务，交给导演按发生顺序串行播放。
+     * 不在此处推断游戏流程，只做"事件 → 动画任务"的映射。
+     */
+    private enqueueEvent(event: GameEventName, payload: unknown): void {
+        const board = this.boardView;
+        const hud = this.hudView;
+
+        switch (event) {
+            case GameEvents.PinPicked: {
+                const move = payload as PinMove;
+                if (board) {
+                    this.director.push((done) => board.animatePinMove(move, done));
+                }
+                break;
+            }
+            case GameEvents.CatFilled: {
+                const { catId } = payload as CatFilledPayload;
+                if (board) {
+                    this.director.push((done) => board.animateCatFull(catId, done));
+                }
+                break;
+            }
+            case GameEvents.CatRefilled: {
+                const { catId } = payload as CatRefilledPayload;
+                if (board) {
+                    this.director.push((done) => board.animateCatEnter(catId, done));
+                }
+                break;
+            }
+            case GameEvents.PinsBackfilled: {
+                const { pins } = payload as PinsBackfilledPayload;
+                if (board) {
+                    this.director.push((done) => board.animateBackfill(pins, done));
+                }
+                break;
+            }
+            case GameEvents.ElementCleared: {
+                const { elementId } = payload as ElementClearedPayload;
+                if (board) {
+                    this.director.push((done) => board.animateElementRemove(elementId, done));
+                }
+                break;
+            }
+            case GameEvents.LevelWin: {
+                if (hud) {
+                    this.director.push((done) => {
+                        hud.showWin();
+                        done();
+                    });
+                }
+                break;
+            }
+            case GameEvents.LevelLose: {
+                const reason = typeof payload === 'string' ? payload : '缓冲位已满';
+                if (hud) {
+                    this.director.push((done) => {
+                        hud.showLose(reason);
+                        done();
+                    });
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
     /** 从 bundle 加载 lvl_N，并实例化到 layerRoot 下 */
     private async loadLevelNode(levelNumber: number): Promise<Node | null> {
         const prefab = await AssetLoader.loadLevelPrefab(levelNumber);
@@ -110,7 +227,7 @@ export class GameEntry extends Component {
 
         this.layerRoot.removeAllChildren();
         const levelNode = instantiate(prefab);
-        stripPhysics(levelNode);
+        // 这里不 stripPhysics：LevelBuilder 需要先读 PolygonCollider2D 采集遮挡几何数据
         this.layerRoot.addChild(levelNode);
         console.log(`[GameEntry] 关卡已加入场景，子节点=${levelNode.children.length}`);
         return levelNode;

@@ -1,31 +1,59 @@
-import { Color, instantiate, Node, Prefab, Sprite, tween, Vec3 } from 'cc';
+import { Color, instantiate, Node, Prefab, Sprite, tween, UIOpacity, Vec3 } from 'cc';
 import { LevelColorInitializer } from '../ctrl/LevelColorInitializer';
 import { LevelController } from '../ctrl/LevelController';
-import { SlotState } from '../data/GameTypes';
+import { DEFAULT_RULES, PinMove, PinPlacement } from '../data/GameTypes';
 import { CatSlotView } from './CatSlotView';
 import { stripPhysics } from './NodeUtils';
 import { PinView } from './PinView';
 
 /**
- * 棋盘视图：把账本里的钉子映射到预制体的孔节点上，并协调猫盒/缓冲位的落位动画。
+ * 棋盘视图：把账本里的钉子映射到预制体的孔节点上，并播放落位动画。
  *
  * 只做节点绑定与动画，不写账本；点击由 PinView 转给 LevelController。
+ * 动画顺序由 PresentationDirector 决定，本类每个动画方法播完都回调 done。
+ *
+ * 还负责板材染色与分层显示（复刻原项目 LayerAction / ElementAction）：
+ * - 每层板材同色、半透明（alpha 185）；
+ * - 从上往下前 4 层显示，第 5 层黑影预告，其余隐藏；
+ * - 层从隐藏/黑影变为显示时播放 UIOpacity 闪烁（若隐若现）。
  */
 export class BoardView {
+    /** 板材半透明 alpha（对应原项目 set_img_color 的 185） */
+    private static readonly BOARD_ALPHA = 185;
+    /** 黑影预览的 alpha（对应原项目 set_layer_bg_or_orgin 的 180） */
+    private static readonly BLACK_ALPHA = 180;
+    /** 显示层的闪烁时长 */
+    private static readonly FLASH_T = 0.3;
+    /** 黑影层的闪烁时长 */
+    private static readonly FLASH_T_BLACK = 0.5;
+    /** 黑影层延迟出现的时间（对应原项目 set_status(2) 的 1.6s） */
+    private static readonly BLACK_DELAY = 1.6;
+
     private controller: LevelController | null = null;
     private views: PinView[] = [];
     private catViews = new Map<number, CatSlotView>();
     private bufferNodes = new Map<number, Node>();
+    private elementNodes = new Map<number, Node>();
     private pinVisuals = new Map<number, Node>();
-    private flyingPins = new Set<number>();
-    /** 已收到“装满”事件、但动画还没开始或没播完的猫盒 */
-    private pendingFull = new Map<number, number[]>();
+
+    /** 分层显示用 */
+    private layerNodes = new Map<number, Node>();
+    /** 层顺序：从下到上，最后一个是最上层 */
+    private layerOrder: number[] = [];
+    /** elementId → 所在层 id */
+    private elementLayers = new Map<number, number>();
+    /** layerId → 当前显示状态：0 隐藏 / 1 显示 / 2 黑影 */
+    private layerStatus = new Map<number, number>();
 
     /**
      * @param controller 运行期控制器
      * @param holeNodes 「钉子 id → 孔节点」映射
      * @param catNodes 「猫盒 id → 节点」映射
      * @param bufferNodes 「缓冲位 id → 节点」映射
+     * @param elementNodes 「板材 id → 节点」映射
+     * @param layerNodes 「层 id → 节点」映射
+     * @param layerOrder 层顺序（从下到上）
+     * @param elementLayers 「板材 id → 层 id」映射
      * @param pinPrefab 钉子预制体；为空时退回给孔位染色
      */
     public setup(
@@ -33,15 +61,22 @@ export class BoardView {
         holeNodes: Map<number, Node>,
         catNodes: Map<number, Node>,
         bufferNodes: Map<number, Node>,
+        elementNodes: Map<number, Node>,
+        layerNodes: Map<number, Node>,
+        layerOrder: number[],
+        elementLayers: Map<number, number>,
         pinPrefab: Prefab | null,
     ): void {
         this.controller = controller;
         this.views = [];
         this.catViews.clear();
         this.pinVisuals.clear();
-        this.flyingPins.clear();
-        this.pendingFull.clear();
         this.bufferNodes = bufferNodes;
+        this.elementNodes = elementNodes;
+        this.layerNodes = layerNodes;
+        this.layerOrder = layerOrder.slice();
+        this.elementLayers = elementLayers;
+        this.layerStatus.clear();
 
         for (const [catId, node] of catNodes) {
             const view = node.addComponent(CatSlotView);
@@ -78,55 +113,137 @@ export class BoardView {
             }
 
             const view = hole.addComponent(PinView);
-            view.setup(controller, pin.id, {
-                pinVisual,
-                body,
-                emptyRing,
-                color,
-                getTargetWorld: (kind, id, index) => this.getTargetWorld(kind, id, index),
-                onLanded: (pinId) => this.onLanded(pinId),
-                onTakeOff: (pinId) => this.flyingPins.add(pinId),
-            });
+            view.setup(controller, pin.id, { pinVisual, body, emptyRing, color });
             this.views.push(view);
         }
+
+        // 板材染色 + 初始分层显示（复刻原项目：先全部隐藏，再按堆叠规则逐层显示）
+        this.applyBoardColors();
+        for (const node of this.layerNodes.values()) {
+            node.active = false;
+        }
+        this.applyLayerVisibility();
 
         console.log(
             `[BoardView] 绑定钉子=${this.views.length}，钉子外观=${createdVisuals}，猫盒=${this.catViews.size}`,
         );
     }
 
-    /** 飞行目标的世界坐标 */
-    private getTargetWorld(kind: 'cat' | 'buffer', id: number, index: number): Vec3 | null {
-        if (kind === 'cat') {
-            const view = this.catViews.get(id);
-            return view ? view.getSocketNode(index).worldPosition.clone() : null;
+    /** 一颗钉子飞向落点；播完（挂到槽位）后回调 done */
+    public animatePinMove(move: PinMove, done: () => void): void {
+        this.flyVisual(move.pinId, move.placement, done);
+    }
+
+    /** 缓冲位里若干钉子被吸回猫盒，一起飞向各自槽位；全部落地后回调 done */
+    public animateBackfill(pins: PinMove[], done: () => void): void {
+        if (pins.length === 0) {
+            done();
+            return;
         }
-        const buffer = this.bufferNodes.get(id);
-        return buffer ? buffer.worldPosition.clone() : null;
-    }
 
-    /** 一颗钉子飞到位后：挂到槽位；如果猫盒装满则播放装满动画 */
-    private onLanded(pinId: number): void {
-        this.flyingPins.delete(pinId);
-        this.syncPinVisuals();
+        let remaining = pins.length;
+        const onEach = () => {
+            remaining -= 1;
+            if (remaining === 0) {
+                done();
+            }
+        };
 
-        for (const catId of Array.from(this.pendingFull.keys())) {
-            this.tryPlayFull(catId);
+        for (const move of pins) {
+            this.flyVisual(move.pinId, move.placement, onEach);
         }
     }
 
-    /** Controller 事件：猫盒刚装满 */
-    public onCatFilled(catId: number, pinIds: number[]): void {
-        this.pendingFull.set(catId, pinIds);
-        this.tryPlayFull(catId);
+    /** 一块板材被点光后，整体下移并淡出，播完 deactivate 后重新分层并回调 done */
+    public animateElementRemove(elementId: number, done: () => void): void {
+        const node = this.elementNodes.get(elementId);
+        if (!node || !node.isValid || !node.active) {
+            this.applyLayerVisibility();
+            done();
+            return;
+        }
+
+        let opacity = node.getComponent(UIOpacity);
+        if (!opacity) {
+            opacity = node.addComponent(UIOpacity);
+        }
+
+        const startPos = node.position.clone();
+        const endPos = new Vec3(startPos.x, startPos.y - 140, startPos.z);
+
+        tween(opacity)
+            .to(0.28, { opacity: 0 }, { easing: 'quadIn' })
+            .start();
+        tween(node)
+            .to(0.28, { position: endPos }, { easing: 'quadIn' })
+            .call(() => {
+                if (node.isValid) {
+                    node.active = false;
+                }
+                // 板材移除后，下层可能递进为显示/黑影，重新分层
+                this.applyLayerVisibility();
+                done();
+            })
+            .start();
     }
 
-    /** Controller 事件：猫盒换上新颜色 */
-    public onCatRefilled(catId: number): void {
+    /** 清理本 View 挂在猫盒/缓冲位节点上的组件与钉子外观（重开/换关时用） */
+    public dispose(): void {
+        for (const view of this.catViews.values()) {
+            view.destroyPins();
+            const node = view.node;
+            if (node && node.isValid) {
+                node.removeComponent(view);
+            }
+        }
+        this.catViews.clear();
+
+        // 缓冲位是场景里的持久节点（layerRootEmpty 下的 empty_hole_N），
+        // 不能 removeAllChildren，否则会把 hole/holering/hole_bg/lock 等固有子节点一起删掉，
+        // 换关后缓冲位就只剩空壳、不再显示。这里只清掉运行时挂上去的钉子外观。
+        for (const node of this.bufferNodes.values()) {
+            if (node && node.isValid) {
+                for (const child of node.children.slice()) {
+                    if (child.name === 'PinVisual') {
+                        child.destroy();
+                    }
+                }
+            }
+        }
+
+        this.views = [];
+        this.pinVisuals.clear();
+        this.elementNodes.clear();
+        this.bufferNodes.clear();
+        this.layerNodes.clear();
+        this.layerOrder = [];
+        this.elementLayers.clear();
+        this.layerStatus.clear();
+        this.controller = null;
+    }
+
+    /** 猫盒装满：抖动、清空，播完回报 Controller 并回调 done */
+    public animateCatFull(catId: number, done: () => void): void {
+        const view = this.catViews.get(catId);
+        const controller = this.controller;
+        if (!view || !controller) {
+            done();
+            return;
+        }
+
+        view.playFull(() => {
+            controller.onCatAnimationFinished(catId);
+            done();
+        });
+    }
+
+    /** 猫盒换色重新入场；播完（或颜色未变无需播）回调 done */
+    public animateCatEnter(catId: number, done: () => void): void {
         const controller = this.controller;
         const cat = controller ? controller.getCat(catId) : undefined;
         const view = this.catViews.get(catId);
         if (!cat || !view || cat.locked) {
+            done();
             return;
         }
 
@@ -134,123 +251,248 @@ export class BoardView {
         view.applyColor(cat.colorId);
 
         if (colorChanged) {
-            view.playEnter(cat.colorId, () => {
-                this.syncPinVisuals();
-                this.tryPlayFull(catId);
-            });
+            view.playEnter(cat.colorId, done);
         } else {
-            this.syncPinVisuals();
-            this.tryPlayFull(catId);
+            done();
         }
     }
 
-    /** Controller 事件：缓冲位钉子被吸回猫盒 */
-    public onPinsBackfilled(_catId: number, _pinIds: number[]): void {
-        this.syncPinVisuals();
-    }
+    // #region 板材染色与分层显示
 
-    /** 等钉子都落位后，再播放装满动画 */
-    private tryPlayFull(catId: number): void {
-        const pinIds = this.pendingFull.get(catId);
-        if (!pinIds) {
-            return;
-        }
-        if (pinIds.some((pinId) => this.flyingPins.has(pinId))) {
-            return;
-        }
-
-        const view = this.catViews.get(catId);
-        if (!view || view.isFlying()) {
-            return;
-        }
-
-        this.pendingFull.delete(catId);
-        this.syncPinVisuals();
-        view.playFull(() => this.controller?.onCatAnimationFinished(catId));
-    }
-
-    /** 让每颗钉子的外观出现在账本里对应的槽位上 */
-    private syncPinVisuals(): void {
+    /** 给每块板材的 img 子节点染色（每层同色，半透明） */
+    private applyBoardColors(): void {
         const controller = this.controller;
         if (!controller) {
             return;
         }
 
-        for (const pin of controller.getPins()) {
-            if (this.flyingPins.has(pin.id)) {
+        for (const [elementId, node] of this.elementNodes) {
+            const layerId = this.elementLayers.get(elementId);
+            if (layerId === undefined) {
                 continue;
             }
-
-            const visual = this.pinVisuals.get(pin.id);
-            if (!visual || !visual.isValid || !visual.active) {
+            const colorDef = LevelColorInitializer.getColorById(controller.getLayerColor(layerId));
+            if (!colorDef) {
                 continue;
             }
-
-            const placement = controller.getPinPlacement(pin.id);
-            if (!placement) {
-                continue;
+            const img = node.getChildByName('img')?.getComponent(Sprite) ?? null;
+            if (img) {
+                img.color = new Color(colorDef.r, colorDef.g, colorDef.b, BoardView.BOARD_ALPHA);
             }
-
-            if (placement.kind === 'cat') {
-                const cat = controller.getCat(placement.id);
-                // 已清空且没有等待动画的猫盒不再接收钉子外观
-                if (
-                    !cat ||
-                    (cat.state === SlotState.Done &&
-                        cat.pinIds.length === 0 &&
-                        !this.pendingFull.has(placement.id))
-                ) {
-                    continue;
-                }
-            }
-
-            const target =
-                placement.kind === 'cat'
-                    ? (this.catViews.get(placement.id)?.getSocketNode(placement.index) ?? null)
-                    : (this.bufferNodes.get(placement.id) ?? null);
-            if (!target) {
-                continue;
-            }
-
-            if (visual.parent === target && visual.active) {
-                visual.setPosition(0, 0, 0);
-                visual.setScale(1, 1, 1);
-                continue;
-            }
-
-            this.moveVisual(visual, target);
         }
     }
 
-    /** 从当前位置飞到目标槽位，再挂到目标节点下 */
-    private moveVisual(visual: Node, target: Node): void {
+    /**
+     * 按「从上到下」重新计算每层的显示状态：
+     * 前 visibleLayerCount 层显示，第 visibleLayerCount+1 层黑影，其余隐藏。
+     * 跳过已经没有存活板材的层（等同原项目 get_element_num() <= 0）。
+     */
+    private applyLayerVisibility(): void {
+        const controller = this.controller;
+        if (!controller) {
+            return;
+        }
+
+        const topToBottom = [...this.layerOrder].reverse();
+        const visibleCount = DEFAULT_RULES.visibleLayerCount;
+        let showNum = 0;
+
+        for (const layerId of topToBottom) {
+            if (controller.getAliveElementCount(layerId) <= 0) {
+                this.applyLayerStatus(layerId, 0);
+                continue;
+            }
+            showNum += 1;
+            if (showNum <= visibleCount) {
+                this.applyLayerStatus(layerId, 1);
+            } else if (showNum === visibleCount + 1) {
+                this.applyLayerStatus(layerId, 2);
+            } else {
+                this.applyLayerStatus(layerId, 0);
+            }
+        }
+    }
+
+    /** 应用单层显示状态，处理隐藏/显示/黑影之间的切换与闪烁 */
+    private applyLayerStatus(layerId: number, status: number): void {
+        const node = this.layerNodes.get(layerId);
+        if (!node) {
+            return;
+        }
+        const old = this.layerStatus.get(layerId) ?? 0;
+
+        if (status === 0) {
+            node.active = false;
+            this.layerStatus.set(layerId, 0);
+            return;
+        }
+
+        if (status === 1) {
+            node.active = true;
+            if (old === 2) {
+                this.setLayerBlack(layerId, false);
+            }
+            if (old === 0 || old === 2) {
+                this.flashLayer(node, BoardView.FLASH_T);
+            }
+            this.layerStatus.set(layerId, 1);
+            return;
+        }
+
+        // status === 2：黑影预告（只显示黑色板材轮廓，不显示钉子）
+        if (old !== 2) {
+            this.setLayerBlack(layerId, true);
+            node.active = false;
+            this.scheduleBlackReveal(node);
+            this.layerStatus.set(layerId, 2);
+        }
+    }
+
+    /** 黑影层延迟出现：先隐藏，1.6s 后显示并慢速闪烁（对应原项目 set_status(2)） */
+    private scheduleBlackReveal(node: Node): void {
+        const ticker = { t: 0 };
+        tween(ticker)
+            .delay(BoardView.BLACK_DELAY)
+            .call(() => {
+                if (node.isValid) {
+                    node.active = true;
+                    this.flashLayer(node, BoardView.FLASH_T_BLACK);
+                }
+            })
+            .start();
+    }
+
+    /** 把一层切成黑影模式或恢复彩色 */
+    private setLayerBlack(layerId: number, isBlack: boolean): void {
+        const controller = this.controller;
+        if (!controller) {
+            return;
+        }
+        const colorDef = LevelColorInitializer.getColorById(controller.getLayerColor(layerId));
+
+        for (const [elementId, node] of this.elementNodes) {
+            if (this.elementLayers.get(elementId) !== layerId) {
+                continue;
+            }
+            const img = node.getChildByName('img');
+            if (!img) {
+                continue;
+            }
+
+            if (isBlack) {
+                for (const sub of node.children) {
+                    if (sub !== img) {
+                        sub.active = false;
+                    }
+                }
+                const sprite = img.getComponent(Sprite);
+                if (sprite) {
+                    sprite.color = new Color(0, 0, 0, BoardView.BLACK_ALPHA);
+                }
+            } else {
+                for (const sub of node.children) {
+                    sub.active = true;
+                }
+                const sprite = img.getComponent(Sprite);
+                if (sprite && colorDef) {
+                    sprite.color = new Color(
+                        colorDef.r,
+                        colorDef.g,
+                        colorDef.b,
+                        BoardView.BOARD_ALPHA,
+                    );
+                }
+            }
+        }
+    }
+
+    /** 整层闪烁：对每个板材的 img 做 UIOpacity 脉冲 */
+    private flashLayer(layerNode: Node, t: number): void {
+        for (const child of layerNode.children) {
+            this.flashElement(child, t);
+        }
+    }
+
+    /** 单个板材 img 的 UIOpacity 闪烁：100→200→100→200→100→255 */
+    private flashElement(elementNode: Node, t: number): void {
+        const img = elementNode.getChildByName('img');
+        const opacity = img?.getComponent(UIOpacity) ?? null;
+        if (!opacity) {
+            return;
+        }
+
+        opacity.opacity = 100;
+        tween(opacity)
+            .to(t, { opacity: 200 }, { easing: 'quadInOut' })
+            .to(t, { opacity: 100 }, { easing: 'quadInOut' })
+            .to(t, { opacity: 200 }, { easing: 'quadInOut' })
+            .to(t, { opacity: 100 }, { easing: 'quadInOut' })
+            .to(t, { opacity: 255 }, { easing: 'quadInOut' })
+            .call(() => {
+                opacity.opacity = 255;
+            })
+            .start();
+    }
+
+    // #endregion
+
+    /** 飞行目标节点 */
+    private getTargetNode(placement: PinPlacement): Node | null {
+        if (placement.kind === 'cat') {
+            return this.catViews.get(placement.id)?.getSocketNode(placement.index) ?? null;
+        }
+        return this.bufferNodes.get(placement.id) ?? null;
+    }
+
+    /** 从当前世界坐标飞到目标槽位，再挂到目标节点下，最后回调 done */
+    private flyVisual(pinId: number, placement: PinPlacement, done: () => void): void {
+        const visual = this.pinVisuals.get(pinId);
+        const target = this.getTargetNode(placement);
+        if (!visual || !visual.isValid || !target) {
+            done();
+            return;
+        }
+
         const start = visual.worldPosition.clone();
         const end = target.worldPosition.clone();
-        const state = { t: 0 };
+        const middle = new Vec3((start.x + end.x) / 2, (start.y + end.y) / 2 + 80, 0);
 
-        tween(state)
-            .to(0.25, { t: 1 }, {
-                easing: 'quadInOut',
-                onUpdate: () => {
-                    if (!visual.isValid || !visual.active) {
-                        return;
-                    }
-                    visual.setWorldPosition(
-                        start.x + (end.x - start.x) * state.t,
-                        start.y + (end.y - start.y) * state.t,
-                        0,
-                    );
-                },
-            })
+        const move = { t: 0 };
+        let from = start.clone();
+        let to = middle;
+        const apply = () => {
+            if (!visual.isValid) {
+                return;
+            }
+            visual.setWorldPosition(
+                from.x + (to.x - from.x) * move.t,
+                from.y + (to.y - from.y) * move.t,
+                from.z + (to.z - from.z) * move.t,
+            );
+        };
+
+        tween(move)
+            .to(0.18, { t: 1 }, { easing: 'quadInOut', onUpdate: apply })
             .call(() => {
-                if (!visual.isValid || !visual.active) {
-                    return;
-                }
-                target.addChild(visual);
-                visual.setPosition(0, 0, 0);
-                visual.setScale(1, 1, 1);
-                visual.active = true;
+                from = middle.clone();
+                to = end.clone();
+                move.t = 0;
             })
+            .to(0.16, { t: 1 }, { easing: 'quadInOut', onUpdate: apply })
+            .call(() => {
+                if (visual.isValid) {
+                    target.addChild(visual);
+                    visual.setPosition(0, 0, 0);
+                    visual.setScale(1, 1, 1);
+                    visual.active = true;
+                }
+                done();
+            })
+            .start();
+
+        tween(visual)
+            .to(0.18, { scale: new Vec3(1.6, 1.6, 1), angle: 180 }, { easing: 'quadInOut' })
+            .to(0.16, { scale: new Vec3(1, 1, 1), angle: 360 }, { easing: 'quadInOut' })
             .start();
     }
 

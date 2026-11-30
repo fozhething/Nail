@@ -23,7 +23,7 @@
     "_active": true,
     "_components": [],
     "_prefab": {
-      "__id__": 272
+      "__id__": 273
     },
     "_lpos": {
       "__type__": "cc.Vec3",
@@ -54,7 +54,7 @@
     },
     "autoReleaseAssets": false,
     "_globals": {
-      "__id__": 273
+      "__id__": 274
     },
     "_id": "4da80b64-d87c-419d-9837-6df6ba098118"
   },
@@ -119,7 +119,7 @@
         "__id__": 271
       },
       {
-        "__id__": 282
+        "__id__": 272
       }
     ],
     "_prefab": null,
@@ -6029,7 +6029,7 @@
         "__id__": 236
       }
     ],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 239
@@ -7477,6 +7477,28 @@
     "_id": "c5V1EV8IpMtrIvY1OE9t2u"
   },
   {
+    "__type__": "a7d3fbCW45PGpxtLkt6H4ww",
+    "_name": "",
+    "_objFlags": 0,
+    "__editorExtras__": {},
+    "node": {
+      "__id__": 2
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "layerRoot": {
+      "__id__": 66
+    },
+    "slotRoot": {
+      "__id__": 189
+    },
+    "emptyRoot": {
+      "__id__": 109
+    },
+    "levelNumber": 1,
+    "_id": "dG1lbnRyeUNvbXBvbmVudDAwMDE"
+  },
+  {
     "__type__": "cc.PrefabInfo",
     "root": null,
     "asset": null,
@@ -7522,28 +7544,28 @@
   {
     "__type__": "cc.SceneGlobals",
     "ambient": {
-      "__id__": 274
-    },
-    "shadows": {
       "__id__": 275
     },
-    "_skybox": {
+    "shadows": {
       "__id__": 276
     },
-    "fog": {
+    "_skybox": {
       "__id__": 277
     },
-    "octree": {
+    "fog": {
       "__id__": 278
     },
-    "skin": {
+    "octree": {
       "__id__": 279
     },
-    "lightProbeInfo": {
+    "skin": {
       "__id__": 280
     },
-    "postSettings": {
+    "lightProbeInfo": {
       "__id__": 281
+    },
+    "postSettings": {
+      "__id__": 282
     },
     "bakedWithStationaryMainLight": false,
     "bakedWithHighpLightmap": false
@@ -7694,27 +7716,5 @@
   {
     "__type__": "cc.PostSettingsInfo",
     "_toneMappingType": 0
-  },
-  {
-    "__type__": "a7d3fbCW45PGpxtLkt6H4ww",
-    "_name": "",
-    "_objFlags": 0,
-    "__editorExtras__": {},
-    "node": {
-      "__id__": 2
-    },
-    "_enabled": true,
-    "__prefab": null,
-    "layerRoot": {
-      "__id__": 66
-    },
-    "slotRoot": {
-      "__id__": 189
-    },
-    "emptyRoot": {
-      "__id__": 109
-    },
-    "levelNumber": 1,
-    "_id": "dG1lbnRyeUNvbXBvbmVudDAwMDE"
   }
 ]

@@ -18,7 +18,6 @@ export class CatSlotView extends Component {
     private boxes: Sprite[] = [];
     private sockets: Node[] = [];
     private appliedColor = -1;
-    private flying = false;
 
     public setup(catId: number): void {
         this.catId = catId;
@@ -52,11 +51,6 @@ export class CatSlotView extends Component {
         return this.appliedColor;
     }
 
-    /** 是否正在播放入场或装满动画 */
-    public isFlying(): boolean {
-        return this.flying;
-    }
-
     /** 给猫盒的盒子染色 */
     public applyColor(colorId: number): void {
         if (this.appliedColor === colorId) {
@@ -77,24 +71,18 @@ export class CatSlotView extends Component {
     /** 新猫盒从左侧滑入 */
     public playEnter(colorId: number, done?: () => void): void {
         this.applyColor(colorId);
-        this.flying = true;
 
         const home = this.home.clone();
         this.node.setPosition(home.x - 600, home.y, 0);
 
         tween(this.node)
             .to(0.2, { position: home }, { easing: 'quadInOut' })
-            .call(() => {
-                this.flying = false;
-                done?.();
-            })
+            .call(() => done?.())
             .start();
     }
 
     /** 装满动画：抖动后整体上移，再清空并回到原位 */
     public playFull(done: () => void): void {
-        this.flying = true;
-
         const home = this.home.clone();
         const up = new Vec3(home.x, home.y + 300, 0);
 
@@ -112,10 +100,25 @@ export class CatSlotView extends Component {
             .call(() => {
                 this.clearPins();
                 this.node.setPosition(home);
-                this.flying = false;
                 done();
             })
             .start();
+    }
+
+    /** 销毁挂在猫盒孔位上的钉子外观（重开/换关时用） */
+    public destroyPins(): void {
+        for (const socket of this.sockets) {
+            for (const child of socket.children.slice()) {
+                if (child.name === 'PinVisual') {
+                    child.destroy();
+                }
+            }
+        }
+        for (const child of this.node.children.slice()) {
+            if (child.name === 'PinVisual') {
+                child.destroy();
+            }
+        }
     }
 
     /**
