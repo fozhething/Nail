@@ -1,7 +1,17 @@
-import { Asset, assetManager, AssetManager, Prefab, resources, SpriteAtlas, SpriteFrame } from 'cc';
+import {
+    Asset,
+    assetManager,
+    AssetManager,
+    AudioClip,
+    Prefab,
+    resources,
+    SpriteAtlas,
+    SpriteFrame,
+} from 'cc';
 
 const BUNDLE_NAME = 'bundle';
 const LEVEL_PREFAB_DIR = 'Preload/Prefabs';
+const CLIP_DIR = 'Preload/Clips';
 
 /**
  * 资源加载器：集中管理 bundle 名称、资源路径和加载流程。
@@ -21,6 +31,15 @@ export class AssetLoader {
     /** 加载钉子预制体 */
     public static async loadPinPrefab(): Promise<Prefab | null> {
         return this.loadBundlePrefab('pin');
+    }
+
+    /** 加载音效；name 是 Preload/Clips 下的文件名（不带扩展名），例如 pin_1 */
+    public static async loadAudioClip(name: string): Promise<AudioClip | null> {
+        const bundle = await this.getBundle();
+        if (!bundle) {
+            return null;
+        }
+        return this.loadAsset<AudioClip>(bundle, `${CLIP_DIR}/${name}`, AudioClip);
     }
 
     /**

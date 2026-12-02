@@ -2,6 +2,7 @@ import { Color, instantiate, Node, Prefab, Sprite, tween, UIOpacity, Vec3 } from
 import { LevelColorInitializer } from '../ctrl/LevelColorInitializer';
 import { LevelController } from '../ctrl/LevelController';
 import { DEFAULT_RULES, PinMove, PinPlacement } from '../data/GameTypes';
+import { AudioManager } from '../tools/AudioManager';
 import { CatSlotView } from './CatSlotView';
 import { stripPhysics } from './NodeUtils';
 import { PinView } from './PinView';
@@ -231,6 +232,7 @@ export class BoardView {
             return;
         }
 
+        AudioManager.play('pin_3');
         view.playFull(() => {
             controller.onCatAnimationFinished(catId);
             done();
@@ -485,6 +487,7 @@ export class BoardView {
                     visual.setPosition(0, 0, 0);
                     visual.setScale(1, 1, 1);
                     visual.active = true;
+                    AudioManager.play('pin_2');
                 }
                 done();
             })

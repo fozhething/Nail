@@ -2,6 +2,7 @@ import { _decorator, Component } from 'cc';
 import {
     BufferSlotRuntime,
     CatSlotRuntime,
+    Difficulty,
     GameEvents,
     GameState,
     PinRuntime,
@@ -9,6 +10,7 @@ import {
     SlotState,
 } from '../data/GameTypes';
 import { LevelState } from '../data/LevelState';
+import { CatColorScope, CatColorSelector } from '../ctrl/CatColorSelector';
 import { LevelController } from '../ctrl/LevelController';
 
 const { ccclass } = _decorator;
@@ -376,6 +378,159 @@ export class LevelControllerTest extends Component {
                 events.filter((event) => event === GameEvents.ElementCleared).length === 1,
                 'ElementCleared 只应发一次',
             );
+        }
+
+        // 难度档：关卡映射
+        {
+            check(
+                CatColorSelector.getScopeForLevel(1) === CatColorScope.Clickable &&
+                    CatColorSelector.getScopeForLevel(2) === CatColorScope.Clickable,
+                '1~2 关应为可点档',
+            );
+            check(
+                CatColorSelector.getScopeForLevel(3) === CatColorScope.Board &&
+                    CatColorSelector.getScopeForLevel(4) === CatColorScope.Board,
+                '3~4 关应为场上全量档',
+            );
+            check(
+                CatColorSelector.getScopeForLevel(5) === CatColorScope.Dropped &&
+                    CatColorSelector.getScopeForLevel(7) === CatColorScope.Dropped,
+                '5~7 关应为只看已拔下档',
+            );
+            check(
+                CatColorSelector.getScopeForLevel(8) === CatColorScope.Blind,
+                '8 关起应为纯牌堆档',
+            );
+        }
+
+        // 难度档：被遮挡的颜色只有 Board 档可选，Dropped 只看缓冲位，Blind 直接按牌堆
+        {
+            const state = createState(3);
+            state.pins = [
+                { ...makePin(1, 2), layerId: 1, elementId: 1 },
+                { ...makePin(2, 5), layerId: 2, elementId: 2 },
+                { ...makePin(3, 7), layerId: 1, elementId: 1 },
+            ];
+            state.pins[2].state = PinState.InBuffer;
+            state.pinShapes = new Map([
+                [1, { x: 0, y: 0, radius: 5 }],
+                [2, { x: 100, y: 100, radius: 5 }],
+            ]);
+            // 上层 element2 的多边形盖住 (0,0)，即盖住下层 pin1（颜色 2）
+            state.elementShapes = [
+                {
+                    elementId: 2,
+                    layerId: 2,
+                    polygon: [
+                        { x: -10, y: -10 },
+                        { x: 10, y: -10 },
+                        { x: 10, y: 10 },
+                        { x: -10, y: 10 },
+                    ],
+                },
+            ];
+            state.cats = [];
+
+            const clickableCounts = new LevelController(state).getClickablePinColorCounts();
+            check(!clickableCounts.has(2), '被遮挡的颜色不应算作可点');
+
+            const clickableQueue = [2, 5];
+            check(
+                CatColorSelector.pickNext(
+                    state,
+                    clickableQueue,
+                    clickableCounts,
+                    CatColorScope.Clickable,
+                ) === 5,
+                '可点档应跳过被遮挡的颜色',
+            );
+
+            const boardQueue = [2, 5];
+            check(
+                CatColorSelector.pickNext(
+                    state,
+                    boardQueue,
+                    new Map<number, number>(),
+                    CatColorScope.Board,
+                ) === 2,
+                '场上全量档应允许选被遮挡的颜色',
+            );
+
+            const droppedQueue = [2, 5, 7];
+            check(
+                CatColorSelector.pickNext(
+                    state,
+                    droppedQueue,
+                    new Map<number, number>(),
+                    CatColorScope.Dropped,
+                ) === 7,
+                '只看已拔下档应只认缓冲位里的颜色',
+            );
+
+            const blindQueue = [9, 5];
+            check(
+                CatColorSelector.pickNext(
+                    state,
+                    blindQueue,
+                    new Map<number, number>(),
+                    CatColorScope.Blind,
+                ) === 9,
+                '纯牌堆档应直接按队列顺序取',
+            );
+        }
+
+        // 难度：可点档优先选“可点数量更多”的颜色
+        {
+            const state = createState(4);
+            state.pins = [makePin(1, 2), makePin(2, 5), makePin(3, 5), makePin(4, 5)];
+            state.cats = [];
+
+            const queue = [2, 5];
+            check(
+                CatColorSelector.pickNext(
+                    state,
+                    queue,
+                    new LevelController(state).getClickablePinColorCounts(),
+                    CatColorScope.Clickable,
+                ) === 5,
+                '可点档应优先选可点数量更多的颜色',
+            );
+        }
+
+        // 难度：换色时按账本里的难度档选色
+        {
+            const buildState = (difficulty: Difficulty) => {
+                const state = createState(6);
+                state.pins = [
+                    makePin(1, 2),
+                    makePin(2, 2),
+                    makePin(3, 2),
+                    makePin(4, 2),
+                    makePin(5, 2),
+                    makePin(6, 2),
+                ];
+                state.pins[0].state = PinState.InCat;
+                state.pins[1].state = PinState.InCat;
+                state.cats = [makeCat(1, 2, [1, 2])];
+                state.catColorQueue = [9, 2];
+                state.difficulty = difficulty;
+                return state;
+            };
+
+            const easyState = buildState(Difficulty.Easy);
+            const easyController = new LevelController(easyState);
+            easyController.pickPin(3);
+            easyController.onCatAnimationFinished(1);
+            check(easyState.cats[0].colorId === 2, '简单档换色应优先选场上还有的颜色');
+
+            const hardState = buildState(Difficulty.Hard);
+            const hardController = new LevelController(hardState);
+            hardController.pickPin(3);
+            hardController.onCatAnimationFinished(1);
+            check(hardState.cats[0].colorId === 9, '困难档换色应直接按牌堆顺序取');
+
+            const normalState = buildState(Difficulty.Normal);
+            check(normalState.difficulty === Difficulty.Normal, '账本应记录当前难度');
         }
 
         console.log(`[LevelControllerTest] 验收完成：${pass} 通过，${fail} 失败`);

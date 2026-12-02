@@ -1,4 +1,5 @@
 import { Button, Color, Label, Node, Sprite, SpriteFrame, tween, UITransform, Vec3 } from 'cc';
+import { AudioManager } from '../tools/AudioManager';
 
 /** 按钮背景的绿色，对齐参考项目 Home 场景 startButton 的 Sprite 颜色 */
 const BUTTON_GREEN = new Color(118, 214, 29, 255);
@@ -70,10 +71,12 @@ export class HudView {
     }
 
     public showWin(): void {
+        AudioManager.play('complete_2');
         this.show('过关！', new Color(255, 215, 0, 255), '下一关', this.onNext, 3, 0.5, 1.0);
     }
 
     public showLose(reason: string): void {
+        AudioManager.play('fail');
         this.show(
             `游戏失败\n${reason}`,
             new Color(255, 90, 90, 255),

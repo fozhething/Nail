@@ -1,6 +1,7 @@
 import { _decorator, Color, Component, Node, Sprite, tween, Vec3 } from 'cc';
 import { LevelController } from '../ctrl/LevelController';
 import { PinState } from '../data/GameTypes';
+import { AudioManager } from '../tools/AudioManager';
 
 const { ccclass } = _decorator;
 
@@ -56,10 +57,12 @@ export class PinView extends Component {
 
         // 逻辑层决定能否拔起、去向哪里；动画由导演调度，本类不自行飞。
         if (!this.controller.pickPin(this.pinId)) {
+            AudioManager.play('warn');
             this.playBlocked();
             return;
         }
 
+        AudioManager.play('pin_1');
         this.picked = true;
         this.render();
     }

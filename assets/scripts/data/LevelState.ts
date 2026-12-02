@@ -3,6 +3,7 @@ import {
     BufferSlotRuntime,
     CatSlotRuntime,
     CircleShape,
+    Difficulty,
     ElementShape,
     GameState,
     LevelProgress,
@@ -32,6 +33,9 @@ export class LevelState {
 
     /** 猫盒颜色队列：由 LevelController.initialize 写入，CatColorSelector 每次取一个 */
     catColorQueue: number[] = [];
+
+    /** 本局难度档：进关时按关卡曲线给默认值，玩家在设置里可改；换色时按它选色 */
+    difficulty: Difficulty = Difficulty.Normal;
 
     /** 每颗钉子的碰撞圆（关卡本地坐标），遮挡判断用；键为 pinId */
     pinShapes: Map<number, CircleShape> = new Map();

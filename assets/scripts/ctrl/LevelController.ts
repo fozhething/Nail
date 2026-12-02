@@ -2,6 +2,7 @@ import {
     BufferSlotRuntime,
     CatSlotRuntime,
     DEFAULT_RULES,
+    Difficulty,
     GameEventName,
     GameEvents,
     GameState,
@@ -13,7 +14,7 @@ import {
     SlotState,
 } from '../data/GameTypes';
 import { LevelState } from '../data/LevelState';
-import { CatColorSelector } from './CatColorSelector';
+import { CatColorScope, CatColorSelector } from './CatColorSelector';
 import { isPolygonCoveringCircle } from './Geometry';
 import { LevelColorInitializer } from './LevelColorInitializer';
 
@@ -63,6 +64,8 @@ export class LevelController {
      */
     public initialize(levelNumber: number, layerCount: number): void {
         this.pendingCatAnimations.clear();
+        // 进关默认难度跟随关卡曲线；玩家在设置里改过的话，装配入口随后会覆盖
+        this.state.difficulty = CatColorSelector.getDefaultDifficulty(levelNumber);
 
         const plan = LevelColorInitializer.createPlan(
             levelNumber,
@@ -82,7 +85,7 @@ export class LevelController {
         // 猫盒换色队列先整体放入，再让 CatColorSelector 逐个挑（初始猫盒也走这里），
         // 保证初始猫盒优先拿到“玩家当前能点到的颜色”，而不是直接按洗牌顺序取。
         this.state.catColorQueue = plan.catColors.slice();
-        const clickableColors = this.getClickablePinColors();
+        const clickableCounts = this.getClickablePinColorCounts();
 
         for (const cat of this.state.cats) {
             if (cat.locked) {
@@ -93,7 +96,8 @@ export class LevelController {
             const colorId = CatColorSelector.pickNext(
                 this.state,
                 this.state.catColorQueue,
-                clickableColors,
+                clickableCounts,
+                CatColorScope.Clickable,
             );
             if (colorId === null) {
                 // 颜色不够：保持锁定，避免出现无法装钉的猫盒
@@ -180,6 +184,19 @@ export class LevelController {
         return true;
     }
 
+    /** 当前难度档（只读，供设置界面显示） */
+    public getDifficulty(): Difficulty {
+        return this.state.difficulty;
+    }
+
+    /**
+     * 修改难度，立即生效：只影响之后的猫盒换色，
+     * 已经发出去的猫盒颜色和钉子不变。
+     */
+    public setDifficulty(difficulty: Difficulty): void {
+        this.state.difficulty = difficulty;
+    }
+
     /**
      * 使用道具（待实现）。
      * TODO：道具契约确定后，把 type 改成 PropType，
@@ -225,11 +242,12 @@ export class LevelController {
     }
 
     /**
-     * 当前玩家能点（可见且未被上层板材遮挡）的钉子颜色集合（只读，供换色选色用）。
+     * 当前玩家能点（可见且未被上层板材遮挡）的钉子颜色及其数量（只读，供换色选色用）。
      * 只统计仍在板上的钉子；被遮挡的钉子玩家暂时够不到，不参与选色。
+     * 返回「颜色 id → 可点数量」，数量越多说明这个颜色越好凑满一盒。
      */
-    public getClickablePinColors(): Set<number> {
-        const colors = new Set<number>();
+    public getClickablePinColorCounts(): Map<number, number> {
+        const counts = new Map<number, number>();
         for (const pin of this.state.pins) {
             if (pin.state !== PinState.OnBoard) {
                 continue;
@@ -237,9 +255,9 @@ export class LevelController {
             if (this.isPinBlocked(pin)) {
                 continue;
             }
-            colors.add(pin.colorId);
+            counts.set(pin.colorId, (counts.get(pin.colorId) ?? 0) + 1);
         }
-        return colors;
+        return counts;
     }
 
     /** 按编号找钉子 */
@@ -502,10 +520,18 @@ export class LevelController {
      * 颜色由 CatColorSelector 从场上剩余钉子和猫盒颜色队列中挑选。
      */
     private refillCat(cat: CatSlotRuntime): void {
+        // 换色按当前难度决定候选范围；只有 Clickable 档需要算遮挡（较贵）
+        const scope = CatColorSelector.getScopeForDifficulty(this.state.difficulty);
+        const clickableCounts =
+            scope === CatColorScope.Clickable
+                ? this.getClickablePinColorCounts()
+                : new Map<number, number>();
+
         const colorId = CatColorSelector.pickNext(
             this.state,
             this.state.catColorQueue,
-            this.getClickablePinColors(),
+            clickableCounts,
+            scope,
         );
         if (colorId === null) {
             // 没有可用颜色：如果还没过关，说明剩余钉子无法再被消掉，判负

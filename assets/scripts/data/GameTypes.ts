@@ -66,6 +66,19 @@ export enum GameState {
     Lose = 'Lose',
 }
 
+/**
+ * 玩家可选的难度档。
+ * 只描述体验档位，具体影响哪些规则由 ctrl 层翻译（见 CatColorSelector）。
+ */
+export enum Difficulty {
+    /** 简单：新猫盒只挑玩家当前点得到的颜色 */
+    Easy = 'Easy',
+    /** 普通：只要求场上有这个颜色，可能需要先拆层 */
+    Normal = 'Normal',
+    /** 困难：不看钉子，直接按洗好的牌堆顺序发 */
+    Hard = 'Hard',
+}
+
 /** 一颗钉子的运行时数据 */
 export interface PinRuntime {
     /** 钉子编号，同类型内唯一（1、2、3…）；界面用它找到对应节点 */
