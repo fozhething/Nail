@@ -1,5 +1,6 @@
-import { _decorator, Component } from 'cc';
+import { _decorator, Component, Node } from 'cc';
 import { GameEvents } from '../data/GameTypes';
+import { GameEntry } from './GameEntry';
 
 const { ccclass } = _decorator;
 
@@ -16,8 +17,23 @@ export class RefreshPinPageView extends Component {
         this.node.active = false;
     }
 
-    /** 请求使用道具；具体规则等 ctrl 层实现后接上 GameEvents.PropRefreshPin */
+    /** 请求使用道具；只有真的生效了才关页面 */
     public onUseClick(): void {
-        console.log(`[RefreshPinPageView] 请求使用道具：刷新钉子（${GameEvents.PropRefreshPin}）`);
+        if (this.findGameEntry()?.requestProp(GameEvents.PropRefreshPin)) {
+            this.node.active = false;
+        }
+    }
+
+    /** 沿父节点往上找 GameEntry（3.8 没有 getComponentInParent） */
+    private findGameEntry(): GameEntry | null {
+        let node: Node | null = this.node;
+        while (node) {
+            const entry = node.getComponent(GameEntry);
+            if (entry) {
+                return entry;
+            }
+            node = node.parent;
+        }
+        return null;
     }
 }

@@ -10,6 +10,7 @@ import {
     PinsBackfilledPayload,
     PinRuntime,
     PinState,
+    PropRequestEvent,
     RulesConfig,
     SlotState,
 } from '../data/GameTypes';
@@ -17,6 +18,7 @@ import { LevelState } from '../data/LevelState';
 import { CatColorScope, CatColorSelector } from './CatColorSelector';
 import { isPolygonCoveringCircle } from './Geometry';
 import { LevelColorInitializer } from './LevelColorInitializer';
+import { PropResolver } from './PropResolver';
 
 /**
  * 关卡规则执行者（裁判）。
@@ -198,12 +200,90 @@ export class LevelController {
     }
 
     /**
-     * 使用道具（待实现）。
-     * TODO：道具契约确定后，把 type 改成 PropType，
-     * 再补金币/广告次数判断和具体道具效果。
+     * 使用道具：运行期唯一修改道具相关账本的入口。
+     * 方案由 PropResolver 纯计算，本方法负责写账本并发出结果事件；
+     * 条件不满足时返回 false，账本不动（界面据此决定是否关闭道具页）。
      */
-    public useProp(_type: string): boolean {
-        return false;
+    public useProp(event: PropRequestEvent): boolean {
+        if (!this.canOperate()) {
+            console.warn(
+                `[LevelController] 当前不可使用道具，状态=${this.state.progress.state}`,
+            );
+            return false;
+        }
+
+        switch (event) {
+            case GameEvents.PropRefreshPin:
+                return this.useRefreshPin();
+            case GameEvents.PropAddHole:
+                return this.useAddHole();
+            case GameEvents.PropClearPin:
+                return this.useClearPin();
+            default:
+                return false;
+        }
+    }
+
+    /** 刷新钉子：重新分配场上钉子的颜色 */
+    private useRefreshPin(): boolean {
+        const changes = PropResolver.planRefreshPins(this.state);
+        if (changes.length === 0) {
+            return false;
+        }
+
+        for (const change of changes) {
+            const pin = this.findPin(change.pinId);
+            if (pin) {
+                pin.colorId = change.colorId;
+            }
+        }
+
+        this.emit(GameEvents.PinsRefreshed, { changes });
+        console.log(`[LevelController] 刷新钉子：${changes.length} 颗钉子换了颜色`);
+        return true;
+    }
+
+    /** 加孔位：解锁一个锁定的缓冲位 */
+    private useAddHole(): boolean {
+        const bufferId = PropResolver.findBufferToUnlock(this.state);
+        if (bufferId === null) {
+            return false;
+        }
+
+        const buffer = this.state.buffers.find((item) => item.id === bufferId);
+        if (!buffer) {
+            return false;
+        }
+
+        buffer.locked = false;
+        this.emit(GameEvents.BufferUnlocked, { bufferId });
+        console.log(`[LevelController] 加孔位：解锁缓冲位 ${bufferId}`);
+        return true;
+    }
+
+    /** 清理钉子：把缓冲位里的钉子全部移入暂存区，缓冲位随之空出 */
+    private useClearPin(): boolean {
+        const moves = PropResolver.collectBufferClearMoves(this.state);
+        if (moves.length === 0) {
+            return false;
+        }
+
+        for (const move of moves) {
+            const pin = this.findPin(move.pinId);
+            if (!pin) {
+                continue;
+            }
+            pin.state = PinState.InBucket;
+            this.state.bucket.pinIds.push(pin.id);
+        }
+
+        for (const buffer of this.state.buffers) {
+            buffer.pinId = null;
+        }
+
+        this.emit(GameEvents.BufferCleared, { moves });
+        console.log(`[LevelController] 清理钉子：${moves.length} 颗钉子移入暂存区`);
+        return true;
     }
 
     // #endregion
@@ -559,6 +639,11 @@ export class LevelController {
 
         // 新颜色上场后，把缓冲位里同色的钉子吸回猫盒
         this.pullFromBuffers(cat);
+
+        // 缓冲位没装满时，再检查暂存区（被「清理钉子」移走的钉子从这里回来）
+        if (cat.state === SlotState.Idle && !this.isFinished()) {
+            this.pullFromBucket(cat);
+        }
     }
 
     /**
@@ -608,6 +693,54 @@ export class LevelController {
             this.emitPinsBackfilled(cat.id, moved);
             console.log(
                 `[LevelController] 缓冲位回填 ${moved.length} 颗钉子到猫盒 ${cat.id}`,
+            );
+        }
+    }
+
+    /**
+     * 把暂存区里与猫盒同色的钉子依次放进猫盒。
+     * 暂存区里的钉子来自「清理钉子」道具，回填规则与缓冲位一致。
+     */
+    private pullFromBucket(cat: CatSlotRuntime): void {
+        const moved: PinMove[] = [];
+
+        while (cat.pinIds.length < this.rules.catCapacity) {
+            const index = this.state.bucket.pinIds.findIndex((pinId) => {
+                const pin = this.findPin(pinId);
+                return !!pin && pin.colorId === cat.colorId;
+            });
+            if (index < 0) {
+                break;
+            }
+
+            const pinId = this.state.bucket.pinIds[index];
+            this.state.bucket.pinIds.splice(index, 1);
+
+            const pin = this.findPin(pinId);
+            if (!pin) {
+                continue;
+            }
+
+            const willFull = this.movePinToCat(pin, cat);
+            moved.push({
+                pinId: pin.id,
+                placement: { kind: 'cat', id: cat.id, index: cat.pinIds.length - 1 },
+            });
+
+            if (willFull) {
+                this.emitPinsBackfilled(cat.id, moved);
+                console.log(
+                    `[LevelController] 暂存区回填 ${moved.length} 颗钉子到猫盒 ${cat.id}，猫盒装满`,
+                );
+                this.completeCat(cat);
+                return;
+            }
+        }
+
+        if (moved.length > 0) {
+            this.emitPinsBackfilled(cat.id, moved);
+            console.log(
+                `[LevelController] 暂存区回填 ${moved.length} 颗钉子到猫盒 ${cat.id}`,
             );
         }
     }

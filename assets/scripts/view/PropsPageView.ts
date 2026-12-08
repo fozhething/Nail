@@ -9,7 +9,8 @@ const { ccclass, property } = _decorator;
  * - AddHoleButton    → onOpenAddHole
  * - RefreshPinButton → onOpenRefreshPin
  * - ClearPinButton   → onOpenClearPin
- * - 各页面的 closeBtn → onCloseClick
+ *
+ * 三个页面的关闭按钮由各页面自己的 View 处理（onCloseClick），不经过本类。
  */
 @ccclass('PropsPageView')
 export class PropsPageView extends Component {

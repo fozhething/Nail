@@ -67,6 +67,12 @@ export class PinView extends Component {
         this.render();
     }
 
+    /** 道具刷新颜色时更新自己记录的颜色；钉子外观的染色由 BoardView 负责 */
+    public applyPinColor(color: Color | null): void {
+        this.options.color = color;
+        this.applyColor();
+    }
+
     /** 被拒绝时的左右抖动 */
     private playBlocked(): void {
         const visual = this.options.pinVisual;

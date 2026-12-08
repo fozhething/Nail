@@ -1,5 +1,7 @@
 import { _decorator, Component, instantiate, Node } from 'cc';
 import {
+    BufferClearedPayload,
+    BufferUnlockedPayload,
     CatFilledPayload,
     CatRefilledPayload,
     Difficulty,
@@ -8,6 +10,8 @@ import {
     GameEvents,
     PinMove,
     PinsBackfilledPayload,
+    PinsRefreshedPayload,
+    PropRequestEvent,
 } from '../data/GameTypes';
 import { LevelBuilder } from '../ctrl/LevelBuilder';
 import { LevelController } from '../ctrl/LevelController';
@@ -43,6 +47,9 @@ export class GameEntry extends Component {
 
     @property({ type: Node, tooltip: '缓冲位根节点 layerRootEmpty' })
     emptyRoot: Node = null!;
+
+    @property({ type: Node, tooltip: '暂存区节点，例如 Canvas/bucket；清理钉子时钉子飞到这里' })
+    bucketRoot: Node = null!;
 
     @property({ type: Number, tooltip: '关卡号，用于加载 lvl_N 和颜色规则' })
     levelNumber = 1;
@@ -151,6 +158,7 @@ export class GameEntry extends Component {
                 result.layerOrder,
                 result.elementLayers,
                 pinPrefab,
+                this.bucketRoot,
             );
 
             const unlockedCats = controller.getUnlockedCatCount();
@@ -211,6 +219,14 @@ export class GameEntry extends Component {
     public setDifficulty(difficulty: Difficulty): void {
         this.manualDifficulty = difficulty;
         this.controller?.setDifficulty(difficulty);
+    }
+
+    /**
+     * 道具请求入口：供三个道具页面调用。
+     * 返回 true 表示道具真的生效了；规则判断全部在 Controller 里。
+     */
+    public requestProp(event: PropRequestEvent): boolean {
+        return this.controller ? this.controller.useProp(event) : false;
     }
 
     /** 清理当前关卡的所有运行时状态，为重新加载做准备 */
@@ -303,6 +319,27 @@ export class GameEntry extends Component {
                     }
                     done();
                 });
+                break;
+            }
+            case GameEvents.PinsRefreshed: {
+                const { changes } = payload as PinsRefreshedPayload;
+                if (board) {
+                    this.director.push((done) => board.animateRefreshPins(changes, done));
+                }
+                break;
+            }
+            case GameEvents.BufferUnlocked: {
+                const { bufferId } = payload as BufferUnlockedPayload;
+                if (board) {
+                    this.director.push((done) => board.animateUnlockBuffer(bufferId, done));
+                }
+                break;
+            }
+            case GameEvents.BufferCleared: {
+                const { moves } = payload as BufferClearedPayload;
+                if (board) {
+                    this.director.push((done) => board.animateClearToBucket(moves, done));
+                }
                 break;
             }
             default:

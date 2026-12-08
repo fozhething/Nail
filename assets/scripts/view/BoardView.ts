@@ -1,7 +1,7 @@
-import { Color, instantiate, Node, Prefab, Sprite, tween, UIOpacity, Vec3 } from 'cc';
+import { Color, instantiate, Node, Prefab, Sprite, tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import { LevelColorInitializer } from '../ctrl/LevelColorInitializer';
 import { LevelController } from '../ctrl/LevelController';
-import { DEFAULT_RULES, PinMove, PinPlacement } from '../data/GameTypes';
+import { DEFAULT_RULES, PinColorChange, PinMove, PinPlacement } from '../data/GameTypes';
 import { AudioManager } from '../tools/AudioManager';
 import { CatSlotView } from './CatSlotView';
 import { stripPhysics } from './NodeUtils';
@@ -36,6 +36,10 @@ export class BoardView {
     private bufferNodes = new Map<number, Node>();
     private elementNodes = new Map<number, Node>();
     private pinVisuals = new Map<number, Node>();
+    /** 钉子 id → PinView，刷新颜色时同步它的颜色记录 */
+    private pinViews = new Map<number, PinView>();
+    /** 暂存区节点：清理钉子时的落点，可为空 */
+    private bucketNode: Node | null = null;
 
     /** 分层显示用 */
     private layerNodes = new Map<number, Node>();
@@ -56,6 +60,7 @@ export class BoardView {
      * @param layerOrder 层顺序（从下到上）
      * @param elementLayers 「板材 id → 层 id」映射
      * @param pinPrefab 钉子预制体；为空时退回给孔位染色
+     * @param bucketNode 暂存区节点；为空时「清理钉子」只改数据不播动画
      */
     public setup(
         controller: LevelController,
@@ -67,11 +72,14 @@ export class BoardView {
         layerOrder: number[],
         elementLayers: Map<number, number>,
         pinPrefab: Prefab | null,
+        bucketNode: Node | null,
     ): void {
         this.controller = controller;
         this.views = [];
         this.catViews.clear();
         this.pinVisuals.clear();
+        this.pinViews.clear();
+        this.bucketNode = bucketNode;
         this.bufferNodes = bufferNodes;
         this.elementNodes = elementNodes;
         this.layerNodes = layerNodes;
@@ -116,6 +124,7 @@ export class BoardView {
             const view = hole.addComponent(PinView);
             view.setup(controller, pin.id, { pinVisual, body, emptyRing, color });
             this.views.push(view);
+            this.pinViews.set(pin.id, view);
         }
 
         // 板材染色 + 初始分层显示（复刻原项目：先全部隐藏，再按堆叠规则逐层显示）
@@ -153,6 +162,88 @@ export class BoardView {
         for (const move of pins) {
             this.flyVisual(move.pinId, move.placement, onEach);
         }
+    }
+
+    /**
+     * 刷新钉子：把所有变化的钉子重新染色，并播放一次缩放脉冲。
+     * 脉冲播完才回调 done，保证后续动画不会打断变色。
+     */
+    public animateRefreshPins(changes: PinColorChange[], done: () => void): void {
+        if (changes.length === 0) {
+            done();
+            return;
+        }
+
+        for (const change of changes) {
+            const def = LevelColorInitializer.getColorById(change.colorId);
+            if (!def) {
+                continue;
+            }
+            const color = new Color(def.r, def.g, def.b, 255);
+            this.pinViews.get(change.pinId)?.applyPinColor(color);
+
+            const visual = this.pinVisuals.get(change.pinId);
+            if (!visual || !visual.isValid) {
+                continue;
+            }
+
+            const head = visual.getChildByName('pin')?.getComponent(Sprite) ?? null;
+            if (head) {
+                head.color = color;
+            }
+
+            tween(visual)
+                .to(0.1, { scale: new Vec3(1.3, 1.3, 1) }, { easing: 'quadOut' })
+                .to(0.12, { scale: new Vec3(1, 1, 1) }, { easing: 'quadIn' })
+                .start();
+        }
+
+        const timer = { t: 0 };
+        tween(timer)
+            .delay(0.24)
+            .call(() => done())
+            .start();
+    }
+
+    /** 加孔位：让缓冲位的锁放大并淡出，播完回调 done */
+    public animateUnlockBuffer(bufferId: number, done: () => void): void {
+        const node = this.bufferNodes.get(bufferId);
+        const lock = node?.getChildByName('lock') ?? null;
+        if (!lock || !lock.isValid) {
+            done();
+            return;
+        }
+
+        let opacity = lock.getComponent(UIOpacity);
+        if (!opacity) {
+            opacity = lock.addComponent(UIOpacity);
+        }
+
+        tween(lock)
+            .to(0.2, { scale: new Vec3(1.4, 1.4, 1) }, { easing: 'quadOut' })
+            .start();
+        tween(opacity)
+            .to(0.2, { opacity: 0 }, { easing: 'quadIn' })
+            .call(() => {
+                if (lock.isValid) {
+                    lock.active = false;
+                }
+                done();
+            })
+            .start();
+    }
+
+    /** 清理钉子：先亮出暂存区，再把缓冲位里的钉子一起飞过去 */
+    public animateClearToBucket(moves: PinMove[], done: () => void): void {
+        if (moves.length === 0) {
+            done();
+            return;
+        }
+
+        if (this.bucketNode && this.bucketNode.isValid) {
+            this.bucketNode.active = true;
+        }
+        this.animateBackfill(moves, done);
     }
 
     /** 一块板材被点光后，整体下移并淡出，播完 deactivate 后重新分层并回调 done */
@@ -211,6 +302,18 @@ export class BoardView {
                 }
             }
         }
+
+        // 暂存区同样只清运行时挂上去的钉子外观，并收起整个暂存区
+        if (this.bucketNode && this.bucketNode.isValid) {
+            for (const child of this.bucketNode.children.slice()) {
+                if (child.name === 'PinVisual') {
+                    child.destroy();
+                }
+            }
+            this.bucketNode.active = false;
+        }
+        this.bucketNode = null;
+        this.pinViews.clear();
 
         this.views = [];
         this.pinVisuals.clear();
@@ -443,7 +546,29 @@ export class BoardView {
         if (placement.kind === 'cat') {
             return this.catViews.get(placement.id)?.getSocketNode(placement.index) ?? null;
         }
+        if (placement.kind === 'bucket') {
+            return this.bucketNode;
+        }
         return this.bufferNodes.get(placement.id) ?? null;
+    }
+
+    /** 落点在目标节点里的本地坐标：猫盒/缓冲位为 0，暂存区按 index 排成 3 列 */
+    private getTargetLocalPosition(placement: PinPlacement): Vec3 {
+        if (placement.kind !== 'bucket') {
+            return new Vec3(0, 0, 0);
+        }
+        const column = placement.index % 3;
+        const row = Math.floor(placement.index / 3);
+        return new Vec3((column - 1) * 26, -row * 26, 0);
+    }
+
+    /** 把本地落点换算成世界坐标（暂存区带缩放，不能直接在世界坐标上加偏移） */
+    private getTargetWorldPosition(target: Node, local: Vec3): Vec3 {
+        const transform = target.getComponent(UITransform);
+        if (transform) {
+            return transform.convertToWorldSpaceAR(local);
+        }
+        return target.worldPosition.clone();
     }
 
     /** 从当前世界坐标飞到目标槽位，再挂到目标节点下，最后回调 done */
@@ -456,7 +581,8 @@ export class BoardView {
         }
 
         const start = visual.worldPosition.clone();
-        const end = target.worldPosition.clone();
+        const endLocal = this.getTargetLocalPosition(placement);
+        const end = this.getTargetWorldPosition(target, endLocal);
         const middle = new Vec3((start.x + end.x) / 2, (start.y + end.y) / 2 + 80, 0);
 
         const move = { t: 0 };
@@ -484,7 +610,7 @@ export class BoardView {
             .call(() => {
                 if (visual.isValid) {
                     target.addChild(visual);
-                    visual.setPosition(0, 0, 0);
+                    visual.setPosition(endLocal);
                     visual.setScale(1, 1, 1);
                     visual.active = true;
                     AudioManager.play('pin_2');

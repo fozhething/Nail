@@ -165,17 +165,29 @@ export const GameEvents = {
     PropAddHole: 'game:prop-add-hole',
     /** 请求使用道具：清理钉子 */
     PropClearPin: 'game:prop-clear-pin',
+    /** 道具生效：场上钉子的颜色已重新分配 */
+    PinsRefreshed: 'game:pins-refreshed',
+    /** 道具生效：某个缓冲位已解锁 */
+    BufferUnlocked: 'game:buffer-unlocked',
+    /** 道具生效：缓冲位里的钉子被清进暂存区 */
+    BufferCleared: 'game:buffer-cleared',
 } as const;
 
 /** 所有合法事件名的联合类型，EventBus 用它做类型检查 */
 export type GameEventName = (typeof GameEvents)[keyof typeof GameEvents];
 
+/** 道具请求事件名：界面发请求、Controller 接收，与结果事件区分开 */
+export type PropRequestEvent =
+    | typeof GameEvents.PropRefreshPin
+    | typeof GameEvents.PropAddHole
+    | typeof GameEvents.PropClearPin;
+
 /**
  * 钉子的落点，界面据此做飞行动画。
- * index 是猫盒里的槽位序号；缓冲位固定为 0。
+ * index 是猫盒里的槽位序号；缓冲位固定为 0；暂存区用它排布钉子。
  */
 export interface PinPlacement {
-    kind: 'cat' | 'buffer';
+    kind: 'cat' | 'buffer' | 'bucket';
     id: number;
     index: number;
 }
@@ -190,6 +202,27 @@ export interface PinMove {
 export interface PinsBackfilledPayload {
     catId: number;
     pins: PinMove[];
+}
+
+/** 刷新钉子后单颗钉子的新颜色 */
+export interface PinColorChange {
+    pinId: number;
+    colorId: number;
+}
+
+/** PinsRefreshed 事件载荷：场上钉子换了颜色 */
+export interface PinsRefreshedPayload {
+    changes: PinColorChange[];
+}
+
+/** BufferUnlocked 事件载荷：某个缓冲位解锁 */
+export interface BufferUnlockedPayload {
+    bufferId: number;
+}
+
+/** BufferCleared 事件载荷：缓冲位里的钉子被清进暂存区 */
+export interface BufferClearedPayload {
+    moves: PinMove[];
 }
 
 /** CatFilled 事件载荷：某猫盒装满 */

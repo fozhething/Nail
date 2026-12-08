@@ -24,7 +24,7 @@
 ## 节点
 
 - 场景节点只用 `@property({ type: Node })` 拖拽绑定，禁止构造函数传节点、禁止业务代码里 `find` 节点。
-- `GameEntry` 只绑定全局根节点 `layerRoot`、`slotRoot`、`emptyRoot`；新增子 View 时，节点由该 View 自己绑定，不要继续堆到 `GameEntry`。
+- `GameEntry` 只绑定全局根节点 `layerRoot`、`slotRoot`、`emptyRoot`、`bucketRoot`；新增子 View 时，节点由该 View 自己绑定，不要继续堆到 `GameEntry`。
 - 关卡预制体不拖入 Inspector，运行时由 `tools/AssetLoader` 从 `bundle` 按关卡号加载。
 
 ## View 边界
