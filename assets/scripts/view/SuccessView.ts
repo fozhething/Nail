@@ -22,7 +22,8 @@ export class SuccessView extends Component {
     private entry: GameEntry | null = null;
 
     protected start(): void {
-        this.levelLabel = this.levelLabel ?? this.findLabel('nowLevel/historyLevel');
+        // 成功页和失败页都有叫 historyLevel 的 Label，优先按页面内路径取，避免拖错
+        this.levelLabel = this.findLabel('nowLevel/historyLevel') ?? this.levelLabel;
 
         // 启动时先收起；节点本身在编辑器里保持勾选，否则生命周期不会跑
         this.hide();

@@ -159,6 +159,12 @@ export const GameEvents = {
     LevelWin: 'game:level-win',
     /** 失败 */
     LevelLose: 'game:level-lose',
+    /** 请求使用道具：刷新钉子 */
+    PropRefreshPin: 'game:prop-refresh-pin',
+    /** 请求使用道具：加孔位 */
+    PropAddHole: 'game:prop-add-hole',
+    /** 请求使用道具：清理钉子 */
+    PropClearPin: 'game:prop-clear-pin',
 } as const;
 
 /** 所有合法事件名的联合类型，EventBus 用它做类型检查 */

@@ -13,11 +13,19 @@ import { LevelBuilder } from '../ctrl/LevelBuilder';
 import { LevelController } from '../ctrl/LevelController';
 import { AssetLoader } from '../tools/AssetLoader';
 import { BoardView } from './BoardView';
-import { HudView } from './HudView';
 import { stripPhysics } from './NodeUtils';
 import { PresentationDirector } from './PresentationDirector';
 
 const { ccclass, property } = _decorator;
+
+/**
+ * 关卡加载页需要满足的最小能力；由 LoadIngView 注册。
+ * 定义在这里是为了让 GameEntry 不反向依赖具体 View。
+ */
+export interface LoadingOverlay {
+    show(level: number): Promise<void>;
+    hide(): Promise<void>;
+}
 
 /**
  * 场景入口：把场景里的容器节点拖到 Inspector，然后按关卡号动态加载关卡。
@@ -40,7 +48,6 @@ export class GameEntry extends Component {
     levelNumber = 1;
 
     private boardView: BoardView | null = null;
-    private hudView: HudView | null = null;
     /** 当前关的控制器；设置界面通过本类读写难度 */
     private controller: LevelController | null = null;
     /** 玩家手动选过的难度；null 表示跟随关卡曲线，换关后仍然沿用 */
@@ -49,13 +56,43 @@ export class GameEntry extends Component {
     private readonly levelListeners: ((level: number) => void)[] = [];
     /** 过关的订阅者（如挑战成功页） */
     private readonly winListeners: ((level: number) => void)[] = [];
+    /** 失败的订阅者（如挑战失败页），回调参数为当前关卡和失败原因 */
+    private readonly loseListeners: ((level: number, reason: string) => void)[] = [];
     /** 动画顺序的唯一负责人：Controller 事件翻译成动画任务后入队 */
     private readonly director = new PresentationDirector();
     /** 当前正在游玩的关卡号；下一关 = currentLevel + 1 */
     private currentLevel = 1;
+    /** 关卡加载页（由 LoadIngView 在 start 时注册） */
+    private loadingView: LoadingOverlay | null = null;
 
     start() {
-        void this.startLevel(this.levelNumber);
+        // 延后一帧，等各 View 的 start 执行完（加载页要先注册上来）
+        this.scheduleOnce(() => {
+            void this.loadLevel(this.levelNumber);
+        });
+    }
+
+    /** 加载页注册入口 */
+    public registerLoadingView(view: LoadingOverlay): void {
+        this.loadingView = view;
+    }
+
+    /**
+     * 进入关卡的统一流程：
+     * 显示加载页 → 清理旧关卡 → 装配新关卡 → 满足最短展示时间 → 收起加载页。
+     */
+    private async loadLevel(levelNumber: number): Promise<void> {
+        const loading = this.loadingView;
+        await loading?.show(levelNumber);
+
+        // 最短展示时间，避免加载太快时一闪而过
+        const minVisible = new Promise<void>((resolve) => setTimeout(resolve, 500));
+
+        this.resetLevel();
+        await this.startLevel(levelNumber);
+
+        await minVisible;
+        await loading?.hide();
     }
 
     private async startLevel(levelNumber: number): Promise<void> {
@@ -102,16 +139,6 @@ export class GameEntry extends Component {
             this.controller = controller;
 
             const pinPrefab = await AssetLoader.loadPinPrefab();
-            const buttonFrame = await AssetLoader.loadSpriteFrame('images/p_imgs', 'btn_green');
-
-            this.hudView = new HudView();
-            this.hudView.setup(
-                this.node,
-                buttonFrame,
-                () => void this.restartNext(),
-                () => void this.restartCurrent(),
-            );
-            this.hudView.hide();
 
             this.boardView = new BoardView();
             this.boardView.setup(
@@ -160,9 +187,24 @@ export class GameEntry extends Component {
         this.winListeners.push(listener);
     }
 
+    /** 订阅失败；回调发生在失败动画播完之后 */
+    public onLevelLose(listener: (level: number, reason: string) => void): void {
+        this.loseListeners.push(listener);
+    }
+
     /** 进入下一关（供成功页按钮调用） */
     public nextLevel(): void {
         void this.restartNext();
+    }
+
+    /** 重开当前关（供失败页「重新开始」调用） */
+    public restartCurrentLevel(): void {
+        void this.restartCurrent();
+    }
+
+    /** 继续游戏：回退两颗钉子（待实现） */
+    public revive(): void {
+        console.warn('[GameEntry] 继续游戏（回退）尚未实现');
     }
 
     /** 设置难度：立即写入当前关账本，并让后续关卡继续沿用 */
@@ -179,22 +221,17 @@ export class GameEntry extends Component {
             this.boardView.dispose();
             this.boardView = null;
         }
-        if (this.hudView) {
-            this.hudView.hide();
-        }
         this.layerRoot.removeAllChildren();
     }
 
     /** 通关后进入下一关 */
     private async restartNext(): Promise<void> {
-        this.resetLevel();
-        await this.startLevel(this.currentLevel + 1);
+        await this.loadLevel(this.currentLevel + 1);
     }
 
     /** 失败后重开当前关 */
     private async restartCurrent(): Promise<void> {
-        this.resetLevel();
-        await this.startLevel(this.currentLevel);
+        await this.loadLevel(this.currentLevel);
     }
 
     /**
@@ -203,7 +240,6 @@ export class GameEntry extends Component {
      */
     private enqueueEvent(event: GameEventName, payload: unknown): void {
         const board = this.boardView;
-        const hud = this.hudView;
 
         switch (event) {
             case GameEvents.PinPicked: {
@@ -248,10 +284,8 @@ export class GameEntry extends Component {
                         for (const listener of this.winListeners) {
                             listener(this.currentLevel);
                         }
-                    } else if (hud) {
-                        // 没挂挑战成功页时退回原来的提示
-                        console.warn('[GameEntry] 没有注册挑战成功页，退回原提示');
-                        hud.showWin();
+                    } else {
+                        console.warn('[GameEntry] 没有注册挑战成功页');
                     }
                     done();
                 });
@@ -259,12 +293,16 @@ export class GameEntry extends Component {
             }
             case GameEvents.LevelLose: {
                 const reason = typeof payload === 'string' ? payload : '缓冲位已满';
-                if (hud) {
-                    this.director.push((done) => {
-                        hud.showLose(reason);
-                        done();
-                    });
-                }
+                this.director.push((done) => {
+                    if (this.loseListeners.length > 0) {
+                        for (const listener of this.loseListeners) {
+                            listener(this.currentLevel, reason);
+                        }
+                    } else {
+                        console.warn('[GameEntry] 没有注册挑战失败页');
+                    }
+                    done();
+                });
                 break;
             }
             default:
