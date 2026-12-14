@@ -165,12 +165,16 @@ export const GameEvents = {
     PropAddHole: 'game:prop-add-hole',
     /** 请求使用道具：清理钉子 */
     PropClearPin: 'game:prop-clear-pin',
+    /** 请求使用道具：打开新盒子 */
+    PropOpenBox: 'game:prop-open-box',
     /** 道具生效：场上钉子的颜色已重新分配 */
     PinsRefreshed: 'game:pins-refreshed',
     /** 道具生效：某个缓冲位已解锁 */
     BufferUnlocked: 'game:buffer-unlocked',
     /** 道具生效：缓冲位里的钉子被清进暂存区 */
     BufferCleared: 'game:buffer-cleared',
+    /** 道具生效：某个猫盒已解锁并拿到颜色 */
+    CatUnlocked: 'game:cat-unlocked',
 } as const;
 
 /** 所有合法事件名的联合类型，EventBus 用它做类型检查 */
@@ -180,7 +184,8 @@ export type GameEventName = (typeof GameEvents)[keyof typeof GameEvents];
 export type PropRequestEvent =
     | typeof GameEvents.PropRefreshPin
     | typeof GameEvents.PropAddHole
-    | typeof GameEvents.PropClearPin;
+    | typeof GameEvents.PropClearPin
+    | typeof GameEvents.PropOpenBox;
 
 /**
  * 钉子的落点，界面据此做飞行动画。
@@ -223,6 +228,11 @@ export interface BufferUnlockedPayload {
 /** BufferCleared 事件载荷：缓冲位里的钉子被清进暂存区 */
 export interface BufferClearedPayload {
     moves: PinMove[];
+}
+
+/** CatUnlocked 事件载荷：某个猫盒解锁并拿到颜色 */
+export interface CatUnlockedPayload {
+    catId: number;
 }
 
 /** CatFilled 事件载荷：某猫盒装满 */

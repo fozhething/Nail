@@ -4,6 +4,7 @@ import {
     BufferUnlockedPayload,
     CatFilledPayload,
     CatRefilledPayload,
+    CatUnlockedPayload,
     Difficulty,
     ElementClearedPayload,
     GameEventName,
@@ -225,8 +226,8 @@ export class GameEntry extends Component {
      * 道具请求入口：供三个道具页面调用。
      * 返回 true 表示道具真的生效了；规则判断全部在 Controller 里。
      */
-    public requestProp(event: PropRequestEvent): boolean {
-        return this.controller ? this.controller.useProp(event) : false;
+    public requestProp(event: PropRequestEvent, targetCatId = 0): boolean {
+        return this.controller ? this.controller.useProp(event, targetCatId) : false;
     }
 
     /** 清理当前关卡的所有运行时状态，为重新加载做准备 */
@@ -339,6 +340,13 @@ export class GameEntry extends Component {
                 const { moves } = payload as BufferClearedPayload;
                 if (board) {
                     this.director.push((done) => board.animateClearToBucket(moves, done));
+                }
+                break;
+            }
+            case GameEvents.CatUnlocked: {
+                const { catId } = payload as CatUnlockedPayload;
+                if (board) {
+                    this.director.push((done) => board.animateUnlockCat(catId, done));
                 }
                 break;
             }

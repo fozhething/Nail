@@ -43,6 +43,19 @@ export class PropResolver {
         return buffer ? buffer.id : null;
     }
 
+    /**
+     * 打开盒子：优先解锁玩家点击的那个猫盒；
+     * 编号无效（0 或点错）时退回第一个锁定的猫盒。没有锁定猫盒返回 null。
+     */
+    public static findCatToUnlock(state: LevelState, catId: number): number | null {
+        const target = state.cats.find((cat) => cat.id === catId && cat.locked);
+        if (target) {
+            return target.id;
+        }
+        const first = state.cats.find((cat) => cat.locked);
+        return first ? first.id : null;
+    }
+
     /** 清理钉子：缓冲位里所有钉子的落点清单，落点为暂存区 */
     public static collectBufferClearMoves(state: LevelState): PinMove[] {
         const moves: PinMove[] = [];

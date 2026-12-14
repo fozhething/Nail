@@ -33,6 +33,42 @@ export class AssetLoader {
         return this.loadBundlePrefab('pin');
     }
 
+    /**
+     * 开局预加载：钉子预制体和第 1 关预制体，供开始界面的进度条使用。
+     * 进度按「已加载数量 / 总数」回调 0~1；失败只打日志，不阻断开始界面。
+     */
+    public static preloadHomeAssets(onProgress?: (progress: number) => void): Promise<void> {
+        return new Promise<void>((resolve) => {
+            void (async () => {
+                const bundle = await this.getBundle();
+                if (!bundle) {
+                    onProgress?.(1);
+                    resolve();
+                    return;
+                }
+
+                const names = ['pin', 'lvl_1'];
+                let completed = 0;
+                const finishOne = (): void => {
+                    completed++;
+                    onProgress?.(completed / names.length);
+                    if (completed >= names.length) {
+                        resolve();
+                    }
+                };
+
+                for (const name of names) {
+                    bundle.load(`${LEVEL_PREFAB_DIR}/${name}`, Prefab, (error) => {
+                        if (error) {
+                            console.warn(`[AssetLoader] 预加载失败：${name}`, error);
+                        }
+                        finishOne();
+                    });
+                }
+            })();
+        });
+    }
+
     /** 加载音效；name 是 Preload/Clips 下的文件名（不带扩展名），例如 pin_1 */
     public static async loadAudioClip(name: string): Promise<AudioClip | null> {
         const bundle = await this.getBundle();

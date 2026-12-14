@@ -204,7 +204,7 @@ export class LevelController {
      * 方案由 PropResolver 纯计算，本方法负责写账本并发出结果事件；
      * 条件不满足时返回 false，账本不动（界面据此决定是否关闭道具页）。
      */
-    public useProp(event: PropRequestEvent): boolean {
+    public useProp(event: PropRequestEvent, targetCatId = 0): boolean {
         if (!this.canOperate()) {
             console.warn(
                 `[LevelController] 当前不可使用道具，状态=${this.state.progress.state}`,
@@ -219,6 +219,8 @@ export class LevelController {
                 return this.useAddHole();
             case GameEvents.PropClearPin:
                 return this.useClearPin();
+            case GameEvents.PropOpenBox:
+                return this.useOpenBox(targetCatId);
             default:
                 return false;
         }
@@ -283,6 +285,38 @@ export class LevelController {
 
         this.emit(GameEvents.BufferCleared, { moves });
         console.log(`[LevelController] 清理钉子：${moves.length} 颗钉子移入暂存区`);
+        return true;
+    }
+
+    /** 打开新盒子：解锁指定猫盒，并从换色队列里给它发一个新颜色 */
+    private useOpenBox(targetCatId: number): boolean {
+        const catId = PropResolver.findCatToUnlock(this.state, targetCatId);
+        if (catId === null) {
+            console.warn('[LevelController] 打开盒子失败：当前没有锁定的猫盒');
+            return false;
+        }
+
+        const cat = this.state.cats.find((item) => item.id === catId);
+        if (!cat) {
+            return false;
+        }
+
+        const colorId = CatColorSelector.pickNext(
+            this.state,
+            this.state.catColorQueue,
+            this.getClickablePinColorCounts(),
+            CatColorScope.Clickable,
+        );
+        if (colorId === null) {
+            console.warn('[LevelController] 打开盒子失败：没有可分配的颜色');
+            return false;
+        }
+
+        cat.locked = false;
+        cat.colorId = colorId;
+        cat.state = SlotState.Idle;
+        this.emit(GameEvents.CatUnlocked, { catId });
+        console.log(`[LevelController] 打开新盒子：解锁猫盒 ${catId}，颜色 ${colorId}`);
         return true;
     }
 

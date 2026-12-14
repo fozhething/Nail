@@ -233,6 +233,39 @@ export class BoardView {
             .start();
     }
 
+    /** 打开新盒子：先给猫盒染色，再让锁放大淡出，播完回调 done */
+    public animateUnlockCat(catId: number, done: () => void): void {
+        const view = this.catViews.get(catId);
+        const cat = this.controller ? this.controller.getCat(catId) : undefined;
+        if (cat) {
+            view?.applyColor(cat.colorId);
+        }
+
+        const lock = view?.node.getChildByName('lock') ?? null;
+        if (!lock || !lock.isValid) {
+            done();
+            return;
+        }
+
+        let opacity = lock.getComponent(UIOpacity);
+        if (!opacity) {
+            opacity = lock.addComponent(UIOpacity);
+        }
+
+        tween(lock)
+            .to(0.2, { scale: new Vec3(1.4, 1.4, 1) }, { easing: 'quadOut' })
+            .start();
+        tween(opacity)
+            .to(0.2, { opacity: 0 }, { easing: 'quadIn' })
+            .call(() => {
+                if (lock.isValid) {
+                    lock.active = false;
+                }
+                done();
+            })
+            .start();
+    }
+
     /** 清理钉子：先亮出暂存区，再把缓冲位里的钉子一起飞过去 */
     public animateClearToBucket(moves: PinMove[], done: () => void): void {
         if (moves.length === 0) {

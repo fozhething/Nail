@@ -38,6 +38,11 @@ export class CatSlotView extends Component {
         }
     }
 
+    /** 猫盒编号；道具按它定位到具体盒子 */
+    public getCatId(): number {
+        return this.catId;
+    }
+
     /** 第 index 个孔位节点，钉子最终挂到这里 */
     public getSocketNode(index: number): Node {
         if (this.sockets.length === 0) {

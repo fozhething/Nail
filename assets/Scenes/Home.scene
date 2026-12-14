@@ -52,7 +52,7 @@
     },
     "autoReleaseAssets": false,
     "_globals": {
-      "__id__": 374
+      "__id__": 376
     },
     "_id": "c65fac80-e450-4b12-b2f6-ab8592d0f07d"
   },
@@ -87,13 +87,16 @@
     "_active": true,
     "_components": [
       {
-        "__id__": 371
-      },
-      {
         "__id__": 372
       },
       {
         "__id__": 373
+      },
+      {
+        "__id__": 374
+      },
+      {
+        "__id__": 375
       }
     ],
     "_prefab": null,
@@ -12598,7 +12601,7 @@
         "__id__": 346
       }
     ],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 352
@@ -13501,7 +13504,7 @@
     "_active": true,
     "_components": [
       {
-        "__id__": 370
+        "__id__": 371
       }
     ],
     "_prefab": null,
@@ -13792,7 +13795,11 @@
     },
     "_enabled": true,
     "__prefab": null,
-    "clickEvents": [],
+    "clickEvents": [
+      {
+        "__id__": 370
+      }
+    ],
     "_interactable": true,
     "_transition": 3,
     "_normalColor": {
@@ -13845,6 +13852,16 @@
       "__id__": 363
     },
     "_id": "4dDfGjxGND4pxy0IIhDekg"
+  },
+  {
+    "__type__": "cc.ClickEvent",
+    "target": {
+      "__id__": 2
+    },
+    "component": "",
+    "_componentId": "6831ebAMl5LnLL1h+hL6tNU",
+    "handler": "onStartClick",
+    "customEventData": ""
   },
   {
     "__type__": "cc.UITransform",
@@ -13937,30 +13954,52 @@
     "_id": "c5V1EV8IpMtrIvY1OE9t2u"
   },
   {
+    "__type__": "6831ebAMl5LnLL1h+hL6tNU",
+    "_name": "",
+    "_objFlags": 0,
+    "__editorExtras__": {},
+    "node": {
+      "__id__": 2
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "startButton": {
+      "__id__": 362
+    },
+    "loadingNode": {
+      "__id__": 339
+    },
+    "loadFill": {
+      "__id__": 343
+    },
+    "tipsLabel": null,
+    "_id": "16351omSVPSJi7k6qiONio"
+  },
+  {
     "__type__": "cc.SceneGlobals",
     "ambient": {
-      "__id__": 375
-    },
-    "shadows": {
-      "__id__": 376
-    },
-    "_skybox": {
       "__id__": 377
     },
-    "fog": {
+    "shadows": {
       "__id__": 378
     },
-    "octree": {
+    "_skybox": {
       "__id__": 379
     },
-    "skin": {
+    "fog": {
       "__id__": 380
     },
-    "lightProbeInfo": {
+    "octree": {
       "__id__": 381
     },
-    "postSettings": {
+    "skin": {
       "__id__": 382
+    },
+    "lightProbeInfo": {
+      "__id__": 383
+    },
+    "postSettings": {
+      "__id__": 384
     },
     "bakedWithStationaryMainLight": false,
     "bakedWithHighpLightmap": false
